@@ -1,0 +1,8 @@
+o/r#7  base=main  head=1111111  checks=3  required=2
+  source    POST graphql -> 200
+  source    GET repos/o/r/rules/branches/main -> 200
+  source    GET repos/o/r/branches/main/protection/required_status_checks -> 403
+  source    GET repos/o/r/branches/main -> 200
+  ok        gate  [SUCCESS]
+  DEFECT    REQUIRED_MISSING  secret  - no check or status with this name on the head commit
+verdict: DEFECT (1 defect(s))

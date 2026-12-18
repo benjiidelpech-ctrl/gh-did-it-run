@@ -4,6 +4,7 @@
 #   graphql.out            output of the GraphQL query (already filtered)
 #   rules.out / rules.fail          rulesets endpoint (fail = stderr text, exit 1)
 #   protection.out / protection.fail  classic protection endpoint
+#   branch.out / branch.fail          branch endpoint (already filtered by the tool's jq)
 #   branch_pr                number returned for the current branch (default 7)
 d="${FAKE_GH_DIR:?FAKE_GH_DIR not set}"
 cmd="$1"
@@ -46,6 +47,7 @@ if [ "$cmd" = api ]; then
     graphql) serve graphql ;;
     repos/*/rules/branches/*) serve rules ;;
     repos/*/branches/*/protection/required_status_checks) serve protection ;;
+    repos/*/branches/*) serve branch ;;
   esac
   exit 0
 fi

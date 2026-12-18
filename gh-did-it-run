@@ -14,7 +14,7 @@
 #   J     jobDatabaseId stepName stepConclusion
 set -euo pipefail
 
-VERSION="0.1.1"
+VERSION="0.1.2"
 
 usage() {
   cat <<'EOF'
@@ -199,7 +199,24 @@ EOF
   [ "$rc_call" != 0 ] || cat "$tmp/call" >>"$out"
   note_source "$out" "GET repos/$repo/branches/$ebase/protection/required_status_checks" "$errf" "$rc_call"
   if [ "$rc_call" != 0 ] && ! grep -q 'Branch not protected' "$errf"; then
-    printf 'META\tprotection_unreadable\ttrue\n' >>"$out"
+    # Without admin rights the call above is refused. The branch endpoint still
+    # lists the required checks of a protected branch for any reader: use it as
+    # a fallback. Anything else than a clear list stays unreadable.
+    rc_call=0
+    gh api "repos/$repo/branches/$ebase" \
+      --jq 'if .protected == false then "OKB"
+            elif (.protection.required_status_checks // null) == null then "UNKNOWN"
+            else "OKB",
+              (if ((.protection.required_status_checks.checks // []) | length) > 0
+               then .protection.required_status_checks.checks[] | "RULE\t\(.context)\t\(.app_id // 0)"
+               else (.protection.required_status_checks.contexts // [])[] | "RULE\t\(.)\t0" end)
+            end' >"$tmp/call" 2>"$errf" || rc_call=$?
+    note_source "$out" "GET repos/$repo/branches/$ebase" "$errf" "$rc_call"
+    if [ "$rc_call" = 0 ] && [ "$(head -1 "$tmp/call")" = OKB ]; then
+      tail -n +2 "$tmp/call" >>"$out"
+    else
+      printf 'META\tprotection_unreadable\ttrue\n' >>"$out"
+    fi
   fi
 
   if [ "$deep" = 1 ]; then

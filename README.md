@@ -65,8 +65,8 @@ Informational, never changes the exit code:
 ## Example
 
 Real output on a merged pull request of a public repository, read with a token that has
-no admin right on it (no defect found, but the classic branch protection could not be read,
-so the tool does not say `CLEAN`):
+no admin right on it (no defect found). The classic protection endpoint is refused for such
+a token, so the tool falls back to the branch endpoint, which lists the required checks:
 
 ```
 $ gh did-it-run 15377 -R cli/cli
@@ -74,11 +74,11 @@ cli/cli#15377  base=trunk  head=c2b9994  checks=11  required=3
   source    POST graphql -> 200
   source    GET repos/cli/cli/rules/branches/trunk -> 200
   source    GET repos/cli/cli/branches/trunk/protection/required_status_checks -> 404
+  source    GET repos/cli/cli/branches/trunk -> 200
   ok        build (ubuntu-latest)  [SUCCESS]
   ok        build (windows-latest)  [SUCCESS]
   ok        build (macos-latest)  [SUCCESS]
-  note      required checks may be incomplete: the branch rules or protection could not be read with this token
-verdict: UNREADABLE
+verdict: CLEAN
 ```
 
 When a required check is missing, the output looks like this (taken from a test fixture,
@@ -100,8 +100,9 @@ verdict: DEFECT (1 defect(s))
   branch protection). For an old pull request the rules may have been different when it was merged.
 - If neither source returns a required check, the result is `UNREADABLE` (exit 2): it can mean
   that none is configured, or that the token cannot read them. The same verdict is given when
-  a source answered with an error other than "Branch not protected" (for example 403 or 404),
-  because a required check may then be missing from the list.
+  the classic protection answered with an error other than "Branch not protected" (for example
+  403 or 404) and the branch endpoint (`GET repos/{o}/{r}/branches/{base}`, readable without admin
+  rights) gave no clear list of required checks, because a required check may then be missing.
 - Only the head commit of the pull request is inspected. Merge queue runs are not.
 - Required workflows defined in rulesets are not read.
 - `--deep` costs one API call per required job and only understands GitHub Actions jobs.
