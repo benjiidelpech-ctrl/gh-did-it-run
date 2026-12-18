@@ -1,0 +1,17 @@
+META	repo	cli/cli
+META	pr	15377
+META	base	trunk
+META	sha	c2b9994ea0890499a638674bb732392dd9dc9791
+META	total	11
+C	CodeQL-Build (go, manual, ./.github/codeql/codeql-config.yml)	SUCCESS	COMPLETED	154459107139	github-actions	15368	50097258993	Code Scanning	false
+C	lint	SUCCESS	COMPLETED	154459105456	github-actions	15368	50097258630	Lint	false
+C	build (ubuntu-latest)	SUCCESS	COMPLETED	154459105678	github-actions	15368	50097258582	Unit and Integration Tests	true
+C	CodeQL-Build (actions, none, security-and-quality)	SUCCESS	COMPLETED	154459107724	github-actions	15368	50097258993	Code Scanning	false
+C	build (windows-latest)	SUCCESS	COMPLETED	154459105696	github-actions	15368	50097258582	Unit and Integration Tests	true
+C	build (macos-latest)	SUCCESS	COMPLETED	154459105650	github-actions	15368	50097258582	Unit and Integration Tests	true
+C	govulncheck	SUCCESS	COMPLETED	154459106497	github-actions	15368	50097258630	Lint	false
+C	integration-tests (ubuntu-latest)	SUCCESS	COMPLETED	154459105781	github-actions	15368	50097258582	Unit and Integration Tests	false
+C	integration-tests (windows-latest)	SUCCESS	COMPLETED	154459105570	github-actions	15368	50097258582	Unit and Integration Tests	false
+C	integration-tests (macos-latest)	SUCCESS	COMPLETED	154459104630	github-actions	15368	50097258582	Unit and Integration Tests	false
+C	CodeQL	SUCCESS	COMPLETED	154459652602	github-advanced-security	57789			false
+META	protection_unreadable	true

@@ -1,0 +1,1 @@
+{"repo":"o/r","pr":1,"base":"main","head":"1111111aaaa","checks_total":3,"required_readable":false,"required":[{"name":"gate","integration_id":15368,"state":"SUCCESS","class":null,"detail":"","behind_the_gate":{"count":0,"names":[]}}],"verdict":"UNREADABLE","exit_code":2}

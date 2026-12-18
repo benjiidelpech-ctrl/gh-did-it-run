@@ -1,0 +1,7 @@
+o/r#1  base=main  head=1111111  checks=3  required=1
+  source    POST graphql -> 200
+  source    GET repos/o/r/rules/branches/main -> 200
+  source    GET repos/o/r/branches/main/protection/required_status_checks -> 403
+  ok        gate  [SUCCESS]
+  note      required checks may be incomplete: the branch rules or protection could not be read with this token
+verdict: UNREADABLE

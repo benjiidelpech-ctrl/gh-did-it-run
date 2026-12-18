@@ -14,7 +14,7 @@
 #   J     jobDatabaseId stepName stepConclusion
 set -euo pipefail
 
-VERSION="0.1.0"
+VERSION="0.1.1"
 
 usage() {
   cat <<'EOF'
@@ -28,8 +28,13 @@ Options:
       --deep              also read job steps to detect hollow green checks
       --json              machine-readable output
       --from-data FILE    classify a previously saved data file (no network)
+      --keep DIR          keep the raw data read from GitHub in DIR/data.tsv
+                          (replay it later with --from-data DIR/data.tsv)
   -h, --help              this help
       --version           print version
+
+Each report cites the API calls the verdict rests on ("source" lines).
+-R needs an explicit PR number; without -R the current branch is used.
 
 Exit codes: 0 clean, 1 defect on a required check, 2 usage/API error or
 required checks not readable.
@@ -46,6 +51,8 @@ repo=""
 deep=0
 json=0
 from_data=""
+keep=""
+repo_given=0
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -55,8 +62,11 @@ while [ $# -gt 0 ]; do
     --json) json=1 ;;
     -R | --repo)
       [ $# -ge 2 ] || die "$1 needs a value"
-      repo="$2"; shift ;;
-    --repo=*) repo="${1#--repo=}" ;;
+      repo="$2"; repo_given=1; shift ;;
+    --repo=*) repo="${1#--repo=}"; repo_given=1 ;;
+    --keep)
+      [ $# -ge 2 ] || die "--keep needs a directory"
+      keep="$2"; shift ;;
     --from-data)
       [ $# -ge 2 ] || die "--from-data needs a file"
       from_data="$2"; shift ;;
@@ -69,7 +79,14 @@ while [ $# -gt 0 ]; do
 done
 
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/did-it-run.XXXXXX")
-trap 'rm -rf "$tmp"' EXIT
+data=""
+finish() {
+  if [ -n "$keep" ] && [ -n "$data" ] && [ -f "$data" ]; then
+    mkdir -p "$keep" && cp "$data" "$keep/data.tsv" || echo "gh did-it-run: cannot write $keep" >&2
+  fi
+  rm -rf "$tmp"
+}
+trap finish EXIT
 
 # ---------------------------------------------------------------- fetching ---
 
@@ -99,10 +116,24 @@ GQL_JQ='.data.repository.pullRequest as $p
        end)
   end'
 
+# Records "SRC endpoint status" so the report can cite what the verdict rests on.
+# $1 output file, $2 endpoint, $3 stderr file of the call, $4 exit status of the call.
+note_source() {
+  local st=200
+  if [ "$4" != 0 ]; then
+    st=$(grep -o 'HTTP [0-9][0-9]*' "$3" | head -1 | cut -d' ' -f2)
+    st=${st:-error}
+  fi
+  printf 'SRC\t%s\t%s\n' "$2" "$st" >>"$1"
+}
+
 fetch_data() {
   local out="$1" owner name base errf page after more cursor line
   errf="$tmp/err"
 
+  if [ -z "$pr" ] && [ "$repo_given" = 1 ]; then
+    die "with -R, give a pull request number (the current branch is only used without -R)"
+  fi
   if [ -z "$repo" ]; then
     repo=$(gh repo view --json nameWithOwner --jq .nameWithOwner 2>"$errf") ||
       die "cannot determine the repository ($(head -1 "$errf")); use -R owner/repo"
@@ -112,7 +143,7 @@ fetch_data() {
   name="${repo#*/}"
 
   if [ -z "$pr" ]; then
-    pr=$(gh pr view ${repo:+-R "$repo"} --json number --jq .number 2>"$errf") ||
+    pr=$(gh pr view --json number --jq .number 2>"$errf") ||
       die "no pull request given and none found for the current branch ($(head -1 "$errf"))"
   fi
   case "$pr" in '' | *[!0-9]*) die "pull request must be a number, got: $pr" ;; esac
@@ -146,19 +177,30 @@ EOF
     if [ "$more" = true ] && [ -z "$after" ]; then die "pagination cursor missing"; fi
   done
 
+  printf 'SRC\tPOST graphql\t200\n' >>"$out"
   base=$(awk -F'\t' '$1=="META" && $2=="base" {print $3}' "$out" | tail -1)
   [ -n "$base" ] || die "base branch not found for $repo#$pr"
   local ebase="${base//\//%2F}"
 
-  # Rulesets (current mechanism), then classic branch protection.
-  if gh api "repos/$repo/rules/branches/$ebase" \
+  # Rulesets (current mechanism), then classic branch protection. A failure is
+  # recorded as unreadable, except "Branch not protected" (no classic rule exists).
+  local rc_call
+  rc_call=0
+  gh api "repos/$repo/rules/branches/$ebase" \
     --jq '.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[] | "RULE\t\(.context)\t\(.integration_id // 0)"' \
-    >>"$out" 2>"$errf"; then :; else
-    printf 'META\trules_unreadable\ttrue\n' >>"$out"
-  fi
+    >"$tmp/call" 2>"$errf" || rc_call=$?
+  [ "$rc_call" != 0 ] || cat "$tmp/call" >>"$out"
+  note_source "$out" "GET repos/$repo/rules/branches/$ebase" "$errf" "$rc_call"
+  [ "$rc_call" = 0 ] || printf 'META\trules_unreadable\ttrue\n' >>"$out"
+  rc_call=0
   gh api "repos/$repo/branches/$ebase/protection/required_status_checks" \
     --jq '(.checks // [])[] | "RULE\t\(.context)\t\(.app_id // 0)"' \
-    >>"$out" 2>"$errf" || printf 'META\tprotection_unreadable\ttrue\n' >>"$out"
+    >"$tmp/call" 2>"$errf" || rc_call=$?
+  [ "$rc_call" != 0 ] || cat "$tmp/call" >>"$out"
+  note_source "$out" "GET repos/$repo/branches/$ebase/protection/required_status_checks" "$errf" "$rc_call"
+  if [ "$rc_call" != 0 ] && ! grep -q 'Branch not protected' "$errf"; then
+    printf 'META\tprotection_unreadable\ttrue\n' >>"$out"
+  fi
 
   if [ "$deep" = 1 ]; then
     # job ids of required check runs that ended SUCCESS
@@ -169,9 +211,11 @@ EOF
       $1=="C" {n++; nm[n]=$2; cc[n]=$3; id[n]=$5}
       END {for (i=1;i<=n;i++) if (req[nm[i]] && cc[i]=="SUCCESS" && id[i]!="") print id[i]}' "$out")
     for id in $ids; do
+      rc_call=0
       gh api "repos/$repo/actions/jobs/$id" \
-        --jq '.steps[]? | "\(.name | gsub("\t"; " "))\t\(.conclusion // "")"' 2>/dev/null |
-        awk -v id="$id" 'BEGIN{FS=OFS="\t"} {print "J", id, $1, $2}' >>"$out" || true
+        --jq '.steps[]? | "\(.name | gsub("\t"; " "))\t\(.conclusion // "")"' 2>"$errf" >"$tmp/job" || rc_call=$?
+      awk -v id="$id" 'BEGIN{FS=OFS="\t"} {print "J", id, $1, $2}' "$tmp/job" >>"$out"
+      note_source "$out" "GET repos/$repo/actions/jobs/$id" "$errf" "$rc_call"
     done
   fi
 }
@@ -194,6 +238,7 @@ function pub(j,   s) {
 }
 $1 == "META" { meta[$2] = $3; next }
 $1 == "ROLLUP" { next }
+$1 == "SRC" { nsrc++; sep[nsrc] = $2; sst[nsrc] = $3; next }
 $1 == "RULE" { addreq($2, $3); next }
 $1 == "C" {
   nc++; ctype[nc] = "C"; cname[nc] = $2; cconc[nc] = $3; cstat[nc] = $4; cid[nc] = $5
@@ -286,14 +331,15 @@ END {
   }
 
   rc = 0
+  unreadable = (meta["protection_unreadable"] == "true" || meta["rules_unreadable"] == "true")
   if (ndef > 0) rc = 1
-  else if (nreq == 0) rc = 2
+  else if (nreq == 0 || unreadable) rc = 2
   verdict = (rc == 1) ? "DEFECT" : (rc == 2 ? "UNREADABLE" : "CLEAN")
   head = meta["sha"]; total = ("total" in meta) ? meta["total"] : nc
 
   if (json == 1) {
     printf "{\"repo\":\"%s\",\"pr\":%d,\"base\":\"%s\",\"head\":\"%s\",\"checks_total\":%d,\"required_readable\":%s,\"required\":[",
-      jesc(meta["repo"]), meta["pr"], jesc(meta["base"]), jesc(head), total, (nreq > 0 ? "true" : "false")
+      jesc(meta["repo"]), meta["pr"], jesc(meta["base"]), jesc(head), total, (nreq > 0 && !unreadable ? "true" : "false")
     for (i = 1; i <= nreq; i++) {
       name = order[i]
       if (i > 1) printf ","
@@ -303,9 +349,16 @@ END {
       for (b = 1; b <= nb; b++) if (bl[b] != "" && bl[b] != "...") printf "%s\"%s\"", (b > 1 ? "," : ""), jesc(bl[b])
       printf "]}}"
     }
-    printf "],\"verdict\":\"%s\",\"exit_code\":%d}\n", verdict, rc
+    printf "],"
+    if (nsrc > 0) {
+      printf "\"sources\":["
+      for (i = 1; i <= nsrc; i++) printf "%s{\"endpoint\":\"%s\",\"status\":\"%s\"}", (i > 1 ? "," : ""), jesc(sep[i]), jesc(sst[i])
+      printf "],"
+    }
+    printf "\"verdict\":\"%s\",\"exit_code\":%d}\n", verdict, rc
   } else {
     printf "%s#%s  base=%s  head=%s  checks=%s  required=%d\n", meta["repo"], meta["pr"], meta["base"], substr(head, 1, 7), total, nreq
+    for (i = 1; i <= nsrc; i++) printf "  source    %s -> %s\n", sep[i], sst[i]
     for (i = 1; i <= nreq; i++) {
       name = order[i]
       if (rcls[i] != "") printf "  DEFECT    %s  %s  - %s\n", rcls[i], name, rdetail[i]
@@ -314,6 +367,7 @@ END {
         printf "  info      BEHIND_THE_GATE  %s  - %d other job(s) in the same workflow run SKIPPED or CANCELLED: %s\n", name, rbn[i], rbnames[i]
     }
     if (nreq == 0) print "  note      no required check could be read (none configured, or not readable with this token)"
+    if (unreadable) print "  note      required checks may be incomplete: the branch rules or protection could not be read with this token"
     if (nodeep > 0) printf "  note      --deep: no step data for %d successful required check run(s)\n", nodeep
     if (rc == 1) printf "verdict: DEFECT (%d defect(s))\n", ndef
     else printf "verdict: %s\n", verdict

@@ -18,13 +18,29 @@ Requires only the `gh` CLI, authenticated, with read access to the repository.
 ## Usage
 
 ```
-gh did-it-run [PR] [-R owner/repo] [--deep] [--json]
+gh did-it-run [PR] [-R owner/repo] [--deep] [--json] [--keep DIR]
 ```
 
-Without `PR`, the pull request of the current branch is used.
+Without `PR` and without `-R`, the pull request of the current branch is used. With `-R`,
+give the pull request number.
 
 Exit codes: `0` nothing found, `1` defect on a required check, `2` usage or API error,
-or required checks that could not be read (unreadable is never reported as clean).
+or required checks that could not be read. When the branch rules or the classic branch
+protection cannot be read with your token, the verdict is `UNREADABLE` (exit 2, and
+`required_readable` is `false` in `--json`), never `CLEAN`. A defect found on a
+required check that was read still gives exit 1.
+
+## Evidence
+
+Each report starts with `source` lines: the API calls the verdict rests on and the HTTP
+status each returned (`--json` has the same list under `sources`). `--keep DIR` also saves
+the raw data read from GitHub in `DIR/data.tsv`, so the verdict can be replayed or inspected
+later without network access:
+
+```
+gh did-it-run 15377 -R cli/cli --keep ./evidence
+gh did-it-run --from-data ./evidence/data.tsv
+```
 
 ## Classes
 
@@ -48,18 +64,25 @@ Informational, never changes the exit code:
 
 ## Example
 
-Real output on a merged pull request of a public repository (a healthy case, no defect found):
+Real output on a merged pull request of a public repository, read with a token that has
+no admin right on it (no defect found, but the classic branch protection could not be read,
+so the tool does not say `CLEAN`):
 
 ```
 $ gh did-it-run 15377 -R cli/cli
 cli/cli#15377  base=trunk  head=c2b9994  checks=11  required=3
+  source    POST graphql -> 200
+  source    GET repos/cli/cli/rules/branches/trunk -> 200
+  source    GET repos/cli/cli/branches/trunk/protection/required_status_checks -> 404
   ok        build (ubuntu-latest)  [SUCCESS]
   ok        build (windows-latest)  [SUCCESS]
   ok        build (macos-latest)  [SUCCESS]
-verdict: CLEAN
+  note      required checks may be incomplete: the branch rules or protection could not be read with this token
+verdict: UNREADABLE
 ```
 
-When a required check is missing, the output looks like this (taken from a test fixture):
+When a required check is missing, the output looks like this (taken from a test fixture,
+which has no `source` lines):
 
 ```
 $ gh did-it-run 2 -R o/r
@@ -76,7 +99,9 @@ verdict: DEFECT (1 defect(s))
 - Required checks are read as they are configured today (repository rulesets, then classic
   branch protection). For an old pull request the rules may have been different when it was merged.
 - If neither source returns a required check, the result is `UNREADABLE` (exit 2): it can mean
-  that none is configured, or that the token cannot read them.
+  that none is configured, or that the token cannot read them. The same verdict is given when
+  a source answered with an error other than "Branch not protected" (for example 403 or 404),
+  because a required check may then be missing from the list.
 - Only the head commit of the pull request is inspected. Merge queue runs are not.
 - Required workflows defined in rulesets are not read.
 - `--deep` costs one API call per required job and only understands GitHub Actions jobs.
@@ -86,7 +111,8 @@ verdict: DEFECT (1 defect(s))
 
 ## Tests
 
-`test/run.sh` classifies the fixtures in `test/fixtures/` without network access.
+`test/run.sh` classifies the fixtures in `test/fixtures/` and runs the whole command
+against a test double of `gh` (`test/fakebin/gh`, `test/gh/`), without network access.
 
 ## More
 

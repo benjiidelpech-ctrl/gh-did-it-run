@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Test double for gh: never touches the network. It serves the files of the
+# directory named by FAKE_GH_DIR:
+#   graphql.out            output of the GraphQL query (already filtered)
+#   rules.out / rules.fail          rulesets endpoint (fail = stderr text, exit 1)
+#   protection.out / protection.fail  classic protection endpoint
+#   branch_pr                number returned for the current branch (default 7)
+d="${FAKE_GH_DIR:?FAKE_GH_DIR not set}"
+cmd="$1"
+shift || true
+sub="${1:-}"
+
+serve() { # name
+  if [ -f "$d/$1.fail" ]; then
+    cat "$d/$1.fail" >&2
+    exit 1
+  fi
+  [ -f "$d/$1.out" ] && cat "$d/$1.out"
+  exit 0
+}
+
+case "$cmd $sub" in
+  "repo view") echo "o/r"; exit 0 ;;
+  "pr view")
+    shift
+    has_repo=0 has_num=0
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        -R | --repo) has_repo=1; shift ;;
+        --json | --jq) shift ;;
+        -*) ;;
+        *) has_num=1 ;;
+      esac
+      shift
+    done
+    if [ "$has_repo" = 1 ] && [ "$has_num" = 0 ]; then
+      echo "argument required when using the --repo flag" >&2
+      exit 1
+    fi
+    cat "$d/branch_pr" 2>/dev/null || echo 7
+    exit 0 ;;
+esac
+
+if [ "$cmd" = api ]; then
+  case "$sub" in
+    graphql) serve graphql ;;
+    repos/*/rules/branches/*) serve rules ;;
+    repos/*/branches/*/protection/required_status_checks) serve protection ;;
+  esac
+  exit 0
+fi
+echo "fake gh: unexpected call: $cmd $*" >&2
+exit 3

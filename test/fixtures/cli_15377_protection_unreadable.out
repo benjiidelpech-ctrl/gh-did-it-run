@@ -1,0 +1,6 @@
+cli/cli#15377  base=trunk  head=c2b9994  checks=11  required=3
+  ok        build (ubuntu-latest)  [SUCCESS]
+  ok        build (windows-latest)  [SUCCESS]
+  ok        build (macos-latest)  [SUCCESS]
+  note      required checks may be incomplete: the branch rules or protection could not be read with this token
+verdict: UNREADABLE

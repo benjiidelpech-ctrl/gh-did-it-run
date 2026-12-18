@@ -25,6 +25,48 @@ for f in test/fixtures/*.tsv; do
   fi
 done
 
+# Cases that run the whole command against a test double of gh (test/fakebin/gh,
+# no network). Each test/gh/NAME/ holds args, rc, out and the data the double serves.
+for d in test/gh/*/; do
+  d=${d%/}
+  n=$((n + 1))
+  args=$(cat "$d/args")
+  want_rc=$(cat "$d/rc")
+  got_out=$(PATH="$PWD/test/fakebin:$PATH" FAKE_GH_DIR="$PWD/$d" ./gh-did-it-run $args 2>&1)
+  got_rc=$?
+  want_out=$(cat "$d/out")
+  if [ "$got_rc" = "$want_rc" ] && [ "$got_out" = "$want_out" ]; then
+    echo "PASS gh/$(basename "$d")"
+  else
+    failed=$((failed + 1))
+    echo "FAIL gh/$(basename "$d") (rc want=$want_rc got=$got_rc)"
+    diff <(printf '%s\n' "$want_out") <(printf '%s\n' "$got_out") | sed 's/^/    /' | head -20
+  fi
+done
+
+# --keep DIR keeps the raw data; replaying it with --from-data gives the same output.
+n=$((n + 1))
+kdir=$(mktemp -d "${TMPDIR:-/tmp}/did-it-run-test.XXXXXX")
+live=$(PATH="$PWD/test/fakebin:$PATH" FAKE_GH_DIR="$PWD/test/gh/protection_403" \
+  ./gh-did-it-run -R o/r 7 --keep "$kdir/kept" 2>&1)
+live_rc=$?
+if [ -f "$kdir/kept/data.tsv" ]; then
+  replay=$(./gh-did-it-run --from-data "$kdir/kept/data.tsv" 2>&1)
+  replay_rc=$?
+else
+  replay="(no kept data)"
+  replay_rc=99
+fi
+rm -rf "$kdir"
+if [ "$live_rc" = 2 ] && [ "$replay_rc" = 2 ] && [ "$live" = "$replay" ] &&
+  [ "$live" = "$(cat test/gh/protection_403/out)" ]; then
+  echo "PASS keep_replay"
+else
+  failed=$((failed + 1))
+  echo "FAIL keep_replay (live rc=$live_rc, replay rc=$replay_rc)"
+  diff <(printf '%s\n' "$live") <(printf '%s\n' "$replay") | sed 's/^/    /' | head -20
+fi
+
 if [ "$n" -eq 0 ]; then
   echo "BLOCKED: no fixture found" >&2
   exit 2
