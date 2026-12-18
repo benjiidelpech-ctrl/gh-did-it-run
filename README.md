@@ -30,7 +30,10 @@ classic branch protection cannot be read either directly or through the branch e
 (a refused call, or a body that carries no list of required checks), the verdict is
 `UNREADABLE` (exit 2, and
 `required_readable` is `false` in `--json`), never `CLEAN`. A defect found on a
-required check that was read still gives exit 1.
+required check that was read still gives exit 1. A failed API call (including a network
+error or a 5xx) is cited in the `source` lines with its status (`error` when none), is
+reported on stderr, and never turns into exit 1. An unexpected internal failure also
+ends with exit 2 and the failing command on stderr.
 
 ## Evidence
 

@@ -67,6 +67,25 @@ else
   diff <(printf '%s\n' "$live") <(printf '%s\n' "$replay") | sed 's/^/    /' | head -20
 fi
 
+# An unexpected failure inside the tool (here: its temp directory vanishes) must
+# end loudly with exit 2 and the failing command on stderr, never a silent exit 1.
+n=$((n + 1))
+vd=$(mktemp -d "${TMPDIR:-/tmp}/did-it-run-vanish.XXXXXX")
+err=$(TMPDIR="$vd" FAKE_GH_VANISH_TMP="$vd" PATH="$PWD/test/fakebin:$PATH" FAKE_GH_DIR="$PWD/test/gh/default_pr" \
+  ./gh-did-it-run -R o/r 7 2>&1 >/dev/null)
+vrc=$?
+rm -rf "$vd"
+case "$err" in
+  *"gh did-it-run: unexpected failure (exit "*") at line "*) vok=1 ;;
+  *) vok=0 ;;
+esac
+if [ "$vrc" = 2 ] && [ "$vok" = 1 ]; then
+  echo "PASS unexpected_failure_is_loud"
+else
+  failed=$((failed + 1))
+  echo "FAIL unexpected_failure_is_loud (rc=$vrc, stderr=$err)"
+fi
+
 if [ "$n" -eq 0 ]; then
   echo "BLOCKED: no fixture found" >&2
   exit 2

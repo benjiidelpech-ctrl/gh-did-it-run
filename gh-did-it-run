@@ -12,9 +12,12 @@
 #   C     name conclusion status databaseId appSlug appId runId workflow isRequired
 #   S     name state isRequired            (commit status)
 #   J     jobDatabaseId stepName stepConclusion
-set -euo pipefail
+set -Eeuo pipefail
+# Any command that fails unexpectedly ends the run loudly with exit 2, never
+# with a silent exit 1 (1 means "defect on a required check").
+trap 'st=$?; echo "gh did-it-run: unexpected failure (exit $st) at line $LINENO: $BASH_COMMAND" >&2; exit 2' ERR
 
-VERSION="0.1.3"
+VERSION="0.1.4"
 
 usage() {
   cat <<'EOF'
@@ -121,8 +124,14 @@ GQL_JQ='.data.repository.pullRequest as $p
 note_source() {
   local st=200
   if [ "$4" != 0 ]; then
-    st=$(grep -o 'HTTP [0-9][0-9]*' "$3" | head -1 | cut -d' ' -f2)
+    # awk, not a grep|head|cut pipeline: no match is a normal case (transport
+    # errors carry no HTTP status) and must not fail under pipefail.
+    st=$(awk 'match($0, /HTTP [0-9]+/) { print substr($0, RSTART + 5, RLENGTH - 5); exit }' "$3")
     st=${st:-error}
+    case "$st" in
+      4??) ;;
+      *) echo "gh did-it-run: warning: $2 failed ($st): $(head -1 "$3")" >&2 ;;
+    esac
   fi
   printf 'SRC\t%s\t%s\n' "$2" "$st" >>"$1"
 }
@@ -242,8 +251,11 @@ EOF
       rc_call=0
       gh api "repos/$repo/actions/jobs/$id" \
         --jq '.steps[]? | "\(.name | gsub("\t"; " "))\t\(.conclusion // "")"' 2>"$errf" >"$tmp/job" || rc_call=$?
-      awk -v id="$id" 'BEGIN{FS=OFS="\t"} {print "J", id, $1, $2}' "$tmp/job" >>"$out"
+      if [ "$rc_call" = 0 ]; then
+        awk -v id="$id" 'BEGIN{FS=OFS="\t"} {print "J", id, $1, $2}' "$tmp/job" >>"$out"
+      fi
       note_source "$out" "GET repos/$repo/actions/jobs/$id" "$errf" "$rc_call"
+      [ "$rc_call" = 0 ] || printf 'META\tjobs_unreadable\ttrue\n' >>"$out"
     done
   fi
 }
@@ -360,8 +372,9 @@ END {
 
   rc = 0
   unreadable = (meta["protection_unreadable"] == "true" || meta["rules_unreadable"] == "true")
+  jobsunread = (meta["jobs_unreadable"] == "true")
   if (ndef > 0) rc = 1
-  else if (nreq == 0 || unreadable) rc = 2
+  else if (nreq == 0 || unreadable || jobsunread) rc = 2
   verdict = (rc == 1) ? "DEFECT" : (rc == 2 ? "UNREADABLE" : "CLEAN")
   head = meta["sha"]; total = ("total" in meta) ? meta["total"] : nc
 
@@ -396,6 +409,7 @@ END {
     }
     if (nreq == 0) print "  note      no required check could be read (none configured, or not readable with this token)"
     if (unreadable) print "  note      required checks may be incomplete: the branch rules or protection could not be read with this token"
+    if (jobsunread) print "  note      --deep: some job steps could not be read, hollow checks may be missed"
     if (nodeep > 0) printf "  note      --deep: no step data for %d successful required check run(s)\n", nodeep
     if (rc == 1) printf "verdict: DEFECT (%d defect(s))\n", ndef
     else printf "verdict: %s\n", verdict

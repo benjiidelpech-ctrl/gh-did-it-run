@@ -57,7 +57,11 @@ esac
 if [ "$cmd" = api ]; then
   case "$sub" in
     graphql) serve graphql ;;
-    repos/*/rules/branches/*) serve rules ;;
+    repos/*/rules/branches/*)
+      # FAKE_GH_VANISH_TMP: simulate the tool's temp directory vanishing mid-run
+      [ -z "${FAKE_GH_VANISH_TMP:-}" ] || rm -rf "$FAKE_GH_VANISH_TMP"/did-it-run.*
+      serve rules ;;
+    repos/*/actions/jobs/*) serve jobs ;;
     repos/*/branches/*/protection/required_status_checks) serve protection ;;
     repos/*/branches/*) serve branch ;;
   esac

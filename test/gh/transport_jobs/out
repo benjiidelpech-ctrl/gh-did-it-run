@@ -1,0 +1,11 @@
+gh did-it-run: warning: GET repos/o/r/actions/jobs/10 failed (error): gh: error connecting to api.github.com
+o/r#7  base=main  head=1111111  checks=3  required=1
+  source    POST graphql -> 200
+  source    GET repos/o/r/rules/branches/main -> 200
+  source    GET repos/o/r/branches/main/protection/required_status_checks -> 403
+  source    GET repos/o/r/branches/main -> 200
+  source    GET repos/o/r/actions/jobs/10 -> error
+  ok        gate  [SUCCESS]
+  note      --deep: some job steps could not be read, hollow checks may be missed
+  note      --deep: no step data for 1 successful required check run(s)
+verdict: UNREADABLE
