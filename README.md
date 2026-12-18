@@ -25,8 +25,10 @@ Without `PR` and without `-R`, the pull request of the current branch is used. W
 give the pull request number.
 
 Exit codes: `0` nothing found, `1` defect on a required check, `2` usage or API error,
-or required checks that could not be read. When the branch rules or the classic branch
-protection cannot be read with your token, the verdict is `UNREADABLE` (exit 2, and
+or required checks that could not be read. When the branch rules cannot be read, or the
+classic branch protection cannot be read either directly or through the branch endpoint
+(a refused call, or a body that carries no list of required checks), the verdict is
+`UNREADABLE` (exit 2, and
 `required_readable` is `false` in `--json`), never `CLEAN`. A defect found on a
 required check that was read still gives exit 1.
 

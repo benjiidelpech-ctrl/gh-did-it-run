@@ -5,13 +5,25 @@
 #   rules.out / rules.fail          rulesets endpoint (fail = stderr text, exit 1)
 #   protection.out / protection.fail  classic protection endpoint
 #   branch.out / branch.fail          branch endpoint (already filtered by the tool's jq)
+#   <name>.json            RAW response body used instead of <name>.out: the real
+#                          jq runs on it with the --jq filter the tool sent
 #   branch_pr                number returned for the current branch (default 7)
 d="${FAKE_GH_DIR:?FAKE_GH_DIR not set}"
+ALL_ARGS=("$@")
 cmd="$1"
 shift || true
 sub="${1:-}"
 
 serve() { # name
+  if [ -f "$d/$1.json" ]; then
+    local f="" prev=""
+    for a in "${ALL_ARGS[@]}"; do
+      [ "$prev" = --jq ] && f="$a"
+      prev="$a"
+    done
+    jq -r "$f" "$d/$1.json"
+    exit $?
+  fi
   if [ -f "$d/$1.fail" ]; then
     cat "$d/$1.fail" >&2
     exit 1
