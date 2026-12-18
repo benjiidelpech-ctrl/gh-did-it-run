@@ -1,0 +1,3 @@
+o/r#7  base=main  head=7777777  checks=1  required=1
+  DEFECT    HOLLOW_GREEN  gate  - SUCCESS but all 2 useful step(s) were skipped
+verdict: DEFECT (1 defect(s))

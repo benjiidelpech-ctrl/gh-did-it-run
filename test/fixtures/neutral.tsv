@@ -1,0 +1,7 @@
+META	repo	o/r
+META	pr	4
+META	base	main
+META	sha	4444444aaaa
+META	total	1
+RULE	gate	15368
+C	gate	NEUTRAL	COMPLETED	10	github-actions	15368	500	CI	true

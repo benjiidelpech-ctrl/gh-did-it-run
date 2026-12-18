@@ -1,0 +1,338 @@
+#!/usr/bin/env bash
+# gh did-it-run: for a pull request, check that the REQUIRED checks really ran
+# on the head commit (not missing, skipped, neutral, wrong source, hollow).
+#
+# Exit codes: 0 clean, 1 defect on a required check, 2 usage/API error or
+# required checks not readable ("not readable" is never "clean").
+#
+# Internal data format (tab separated, one record per line), also accepted
+# through --from-data so the classification can be tested without network:
+#   META  key value            repo, pr, base, sha, total
+#   RULE  name integration_id  required check (0 = any source)
+#   C     name conclusion status databaseId appSlug appId runId workflow isRequired
+#   S     name state isRequired            (commit status)
+#   J     jobDatabaseId stepName stepConclusion
+set -euo pipefail
+
+VERSION="0.1.0"
+
+usage() {
+  cat <<'EOF'
+Usage: gh did-it-run [PR] [-R owner/repo] [--deep] [--json]
+
+Checks, for the head commit of a pull request, that every REQUIRED check
+really ran. Without PR, the pull request of the current branch is used.
+
+Options:
+  -R, --repo owner/repo   repository (default: current directory's repository)
+      --deep              also read job steps to detect hollow green checks
+      --json              machine-readable output
+      --from-data FILE    classify a previously saved data file (no network)
+  -h, --help              this help
+      --version           print version
+
+Exit codes: 0 clean, 1 defect on a required check, 2 usage/API error or
+required checks not readable.
+EOF
+}
+
+die() {
+  echo "gh did-it-run: $*" >&2
+  exit 2
+}
+
+pr=""
+repo=""
+deep=0
+json=0
+from_data=""
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -h | --help) usage; exit 0 ;;
+    --version) echo "gh-did-it-run $VERSION"; exit 0 ;;
+    --deep) deep=1 ;;
+    --json) json=1 ;;
+    -R | --repo)
+      [ $# -ge 2 ] || die "$1 needs a value"
+      repo="$2"; shift ;;
+    --repo=*) repo="${1#--repo=}" ;;
+    --from-data)
+      [ $# -ge 2 ] || die "--from-data needs a file"
+      from_data="$2"; shift ;;
+    -*) die "unknown option: $1 (see --help)" ;;
+    *)
+      [ -z "$pr" ] || die "only one pull request can be given"
+      pr="${1#\#}" ;;
+  esac
+  shift
+done
+
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/did-it-run.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+
+# ---------------------------------------------------------------- fetching ---
+
+GQL='query($owner:String!,$name:String!,$number:Int!,$after:String){repository(owner:$owner,name:$name){pullRequest(number:$number){baseRefName headRefOid commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100,after:$after){totalCount pageInfo{hasNextPage endCursor} nodes{__typename ... on CheckRun{name conclusion status databaseId checkSuite{app{slug databaseId} workflowRun{databaseId workflow{name}}} isRequired(pullRequestNumber:$number)} ... on StatusContext{context state isRequired(pullRequestNumber:$number)}}}}}}}}}}'
+
+GQL_JQ='.data.repository.pullRequest as $p
+| if $p == null then "ERR\tpull request not found"
+  else
+    ("META\tbase\t\($p.baseRefName)"),
+    ("META\tsha\t\($p.headRefOid)"),
+    ($p.commits.nodes[0].commit.statusCheckRollup as $r
+     | if $r == null then "ROLLUP\tnone"
+       else
+         ("META\ttotal\t\($r.contexts.totalCount)"),
+         ($r.contexts.nodes[]
+          | if .__typename == "CheckRun" then
+              ["C", (.name | gsub("\t"; " ")), (.conclusion // ""), (.status // ""),
+               (.databaseId // "" | tostring), (.checkSuite.app.slug // ""),
+               (.checkSuite.app.databaseId // "" | tostring),
+               (.checkSuite.workflowRun.databaseId // "" | tostring),
+               (.checkSuite.workflowRun.workflow.name // "" | gsub("\t"; " ")),
+               (.isRequired | tostring)] | join("\t")
+            else
+              ["S", (.context | gsub("\t"; " ")), (.state // ""), (.isRequired | tostring)] | join("\t")
+            end),
+         "PAGE\t\($r.contexts.pageInfo.hasNextPage)\t\($r.contexts.pageInfo.endCursor // "")"
+       end)
+  end'
+
+fetch_data() {
+  local out="$1" owner name base errf page after more cursor line
+  errf="$tmp/err"
+
+  if [ -z "$repo" ]; then
+    repo=$(gh repo view --json nameWithOwner --jq .nameWithOwner 2>"$errf") ||
+      die "cannot determine the repository ($(head -1 "$errf")); use -R owner/repo"
+  fi
+  case "$repo" in */*) ;; *) die "repository must be owner/repo, got: $repo" ;; esac
+  owner="${repo%%/*}"
+  name="${repo#*/}"
+
+  if [ -z "$pr" ]; then
+    pr=$(gh pr view ${repo:+-R "$repo"} --json number --jq .number 2>"$errf") ||
+      die "no pull request given and none found for the current branch ($(head -1 "$errf"))"
+  fi
+  case "$pr" in '' | *[!0-9]*) die "pull request must be a number, got: $pr" ;; esac
+
+  printf 'META\trepo\t%s\nMETA\tpr\t%s\n' "$repo" "$pr" >"$out"
+
+  after=""
+  more=true
+  while [ "$more" = true ]; do
+    if [ -n "$after" ]; then
+      page=$(gh api graphql -f query="$GQL" -f owner="$owner" -f name="$name" -F number="$pr" -f after="$after" --jq "$GQL_JQ" 2>"$errf") ||
+        die "GraphQL request failed: $(head -1 "$errf")"
+    else
+      page=$(gh api graphql -f query="$GQL" -f owner="$owner" -f name="$name" -F number="$pr" --jq "$GQL_JQ" 2>"$errf") ||
+        die "GraphQL request failed: $(head -1 "$errf")"
+    fi
+    more=false
+    cursor=""
+    while IFS= read -r line; do
+      case "$line" in
+        ERR*) die "${line#ERR	}: $repo#$pr" ;;
+        PAGE*)
+          more=$(printf '%s' "$line" | cut -f2)
+          cursor=$(printf '%s' "$line" | cut -f3) ;;
+        *) printf '%s\n' "$line" >>"$out" ;;
+      esac
+    done <<EOF
+$page
+EOF
+    after="$cursor"
+    if [ "$more" = true ] && [ -z "$after" ]; then die "pagination cursor missing"; fi
+  done
+
+  base=$(awk -F'\t' '$1=="META" && $2=="base" {print $3}' "$out" | tail -1)
+  [ -n "$base" ] || die "base branch not found for $repo#$pr"
+  local ebase="${base//\//%2F}"
+
+  # Rulesets (current mechanism), then classic branch protection.
+  if gh api "repos/$repo/rules/branches/$ebase" \
+    --jq '.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[] | "RULE\t\(.context)\t\(.integration_id // 0)"' \
+    >>"$out" 2>"$errf"; then :; else
+    printf 'META\trules_unreadable\ttrue\n' >>"$out"
+  fi
+  gh api "repos/$repo/branches/$ebase/protection/required_status_checks" \
+    --jq '(.checks // [])[] | "RULE\t\(.context)\t\(.app_id // 0)"' \
+    >>"$out" 2>"$errf" || printf 'META\tprotection_unreadable\ttrue\n' >>"$out"
+
+  if [ "$deep" = 1 ]; then
+    # job ids of required check runs that ended SUCCESS
+    local ids id
+    ids=$(awk -F'\t' '
+      $1=="RULE" {req[$2]=1}
+      $1=="C" && $10=="true" {req[$2]=1}
+      $1=="C" {n++; nm[n]=$2; cc[n]=$3; id[n]=$5}
+      END {for (i=1;i<=n;i++) if (req[nm[i]] && cc[i]=="SUCCESS" && id[i]!="") print id[i]}' "$out")
+    for id in $ids; do
+      gh api "repos/$repo/actions/jobs/$id" \
+        --jq '.steps[]? | "\(.name | gsub("\t"; " "))\t\(.conclusion // "")"' 2>/dev/null |
+        awk -v id="$id" 'BEGIN{FS=OFS="\t"} {print "J", id, $1, $2}' >>"$out" || true
+    done
+  fi
+}
+
+# ---------------------------------------------------------- classification ---
+
+classify() {
+  awk -F'\t' -v deep="$deep" -v json="$json" '
+function addreq(name, iid) {
+  if (iid + 0 < 0) iid = 0
+  if (!(name in req)) { req[name] = 1; order[++nreq] = name; riid[name] = iid + 0 }
+  else if (riid[name] == 0 && iid + 0 > 0) riid[name] = iid + 0
+}
+function jesc(s) { gsub(/\\/, "\\\\", s); gsub(/"/, "\\\"", s); return s }
+function pub(j,   s) {
+  s = (capp[j] != "" ? capp[j] : "commit-status")
+  if (cappid[j] != "") s = s "[" cappid[j] "]"
+  if (cwf[j] != "") s = s " (" cwf[j] ")"
+  return s
+}
+$1 == "META" { meta[$2] = $3; next }
+$1 == "ROLLUP" { next }
+$1 == "RULE" { addreq($2, $3); next }
+$1 == "C" {
+  nc++; ctype[nc] = "C"; cname[nc] = $2; cconc[nc] = $3; cstat[nc] = $4; cid[nc] = $5
+  capp[nc] = $6; cappid[nc] = $7; crun[nc] = $8; cwf[nc] = $9
+  if ($10 == "true") addreq($2, 0)
+  next
+}
+$1 == "S" {
+  nc++; ctype[nc] = "S"; cname[nc] = $2; cconc[nc] = $3
+  cstat[nc] = ($3 == "PENDING" || $3 == "EXPECTED") ? "PENDING" : "COMPLETED"
+  if ($3 == "ERROR") cconc[nc] = "FAILURE"
+  cid[nc] = ""; capp[nc] = ""; cappid[nc] = ""; crun[nc] = ""; cwf[nc] = ""
+  if ($4 == "true") addreq($2, 0)
+  next
+}
+$1 == "J" { jn[$2]++; jstep[$2, jn[$2]] = $3; jconc[$2, jn[$2]] = tolower($4); next }
+END {
+  ndef = 0
+  for (i = 1; i <= nreq; i++) {
+    name = order[i]; iid = riid[name]
+    n = 0
+    for (j = 1; j <= nc; j++) if (cname[j] == name) m[++n] = j
+    cls = ""; detail = ""; state = ""; bn = 0; bnames = ""
+
+    allexp = (n > 0)
+    for (k = 1; k <= n; k++) if (cconc[m[k]] != "EXPECTED") allexp = 0
+
+    if (n == 0 || allexp) {
+      cls = "REQUIRED_MISSING"; state = "none"
+      detail = "no check or status with this name on the head commit"
+      if (allexp) detail = "status expected but never reported on the head commit"
+    } else {
+      # who published it
+      npub = 0; plist = ""; anyok = 0
+      delete seen
+      for (k = 1; k <= n; k++) {
+        j = m[k]
+        key = cappid[j] "|" cwf[j] "|" ctype[j]
+        if (!(key in seen)) { seen[key] = 1; npub++; plist = plist (plist == "" ? "" : ", ") pub(j) }
+        if (iid > 0 && cappid[j] == iid) anyok = 1
+      }
+      if ((iid > 0 && !anyok) || npub > 1) {
+        cls = "REQUIRED_WRONG_SOURCE"; state = cconc[m[1]]
+        detail = "required integration_id=" (iid > 0 ? iid : "any") "; published by: " plist
+      } else {
+        anysk = 0; anyne = 0
+        for (k = 1; k <= n; k++) {
+          if (cconc[m[k]] == "SKIPPED") anysk = 1
+          if (cconc[m[k]] == "NEUTRAL") anyne = 1
+        }
+        f = m[1]
+        state = (cstat[f] != "COMPLETED") ? "PENDING" : cconc[f]
+        if (anysk) { cls = "REQUIRED_SKIPPED"; state = "SKIPPED"
+          detail = "conclusion SKIPPED (counted as passing by GitHub for a required check)" }
+        else if (anyne) { cls = "REQUIRED_NEUTRAL"; state = "NEUTRAL"
+          detail = "conclusion NEUTRAL" }
+        else if (state == "PENDING") { cls = "REQUIRED_PENDING"
+          detail = "status " (cstat[f] == "" ? "unknown" : cstat[f]) " (the required check has not finished)" }
+        else if (state != "SUCCESS") { cls = "REQUIRED_FAILED"
+          detail = "conclusion " (state == "" ? "unknown" : state) " (the required check did not pass)" }
+        else if (state == "SUCCESS") {
+          if (deep == 1 && ctype[f] == "C" && (cid[f] in jn)) {
+            useful = 0; ok = 0
+            for (s = 1; s <= jn[cid[f]]; s++) {
+              sn = jstep[cid[f], s]
+              if (sn == "Set up job" || sn == "Complete job") continue
+              useful++
+              if (jconc[cid[f], s] == "success") ok++
+            }
+            if (useful > 0 && ok == 0) { cls = "HOLLOW_GREEN"
+              detail = "SUCCESS but all " useful " useful step(s) were skipped" }
+          } else if (deep == 1 && ctype[f] == "C") {
+            nodeep++
+          }
+          if (cls == "" && crun[f] != "") {
+            for (j = 1; j <= nc; j++) {
+              if (j != f && crun[j] == crun[f] && cname[j] != name &&
+                  (cconc[j] == "SKIPPED" || cconc[j] == "CANCELLED")) {
+                bn++
+                if (bn <= 5) bnames = bnames (bnames == "" ? "" : ", ") cname[j]
+                else if (bn == 6) bnames = bnames ", ..."
+              }
+            }
+          }
+        }
+      }
+    }
+    rcls[i] = cls; rdetail[i] = detail; rstate[i] = state; rbn[i] = bn; rbnames[i] = bnames
+    if (cls != "") ndef++
+  }
+
+  rc = 0
+  if (ndef > 0) rc = 1
+  else if (nreq == 0) rc = 2
+  verdict = (rc == 1) ? "DEFECT" : (rc == 2 ? "UNREADABLE" : "CLEAN")
+  head = meta["sha"]; total = ("total" in meta) ? meta["total"] : nc
+
+  if (json == 1) {
+    printf "{\"repo\":\"%s\",\"pr\":%d,\"base\":\"%s\",\"head\":\"%s\",\"checks_total\":%d,\"required_readable\":%s,\"required\":[",
+      jesc(meta["repo"]), meta["pr"], jesc(meta["base"]), jesc(head), total, (nreq > 0 ? "true" : "false")
+    for (i = 1; i <= nreq; i++) {
+      name = order[i]
+      if (i > 1) printf ","
+      printf "{\"name\":\"%s\",\"integration_id\":%d,\"state\":\"%s\",\"class\":%s,\"detail\":\"%s\",\"behind_the_gate\":{\"count\":%d,\"names\":[",
+        jesc(name), riid[name], jesc(rstate[i]), (rcls[i] == "" ? "null" : "\"" rcls[i] "\""), jesc(rdetail[i]), rbn[i]
+      nb = split(rbnames[i], bl, ", ")
+      for (b = 1; b <= nb; b++) if (bl[b] != "" && bl[b] != "...") printf "%s\"%s\"", (b > 1 ? "," : ""), jesc(bl[b])
+      printf "]}}"
+    }
+    printf "],\"verdict\":\"%s\",\"exit_code\":%d}\n", verdict, rc
+  } else {
+    printf "%s#%s  base=%s  head=%s  checks=%s  required=%d\n", meta["repo"], meta["pr"], meta["base"], substr(head, 1, 7), total, nreq
+    for (i = 1; i <= nreq; i++) {
+      name = order[i]
+      if (rcls[i] != "") printf "  DEFECT    %s  %s  - %s\n", rcls[i], name, rdetail[i]
+      else printf "  %-8s  %s  [%s]\n", (rstate[i] == "SUCCESS" ? "ok" : "--"), name, rstate[i]
+      if (rbn[i] > 0)
+        printf "  info      BEHIND_THE_GATE  %s  - %d other job(s) in the same workflow run SKIPPED or CANCELLED: %s\n", name, rbn[i], rbnames[i]
+    }
+    if (nreq == 0) print "  note      no required check could be read (none configured, or not readable with this token)"
+    if (nodeep > 0) printf "  note      --deep: no step data for %d successful required check run(s)\n", nodeep
+    if (rc == 1) printf "verdict: DEFECT (%d defect(s))\n", ndef
+    else printf "verdict: %s\n", verdict
+  }
+  exit rc
+}' "$1"
+}
+
+# -------------------------------------------------------------------- main ---
+
+if [ -n "$from_data" ]; then
+  [ -r "$from_data" ] || die "cannot read $from_data"
+  data="$from_data"
+else
+  command -v gh >/dev/null 2>&1 || die "gh is required"
+  data="$tmp/data.tsv"
+  fetch_data "$data"
+fi
+
+rc=0
+classify "$data" || rc=$?
+exit "$rc"

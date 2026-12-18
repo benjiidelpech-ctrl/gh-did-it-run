@@ -1,0 +1,3 @@
+o/r#1  base=main  head=1111111  checks=3  required=1
+  ok        gate  [SUCCESS]
+verdict: CLEAN

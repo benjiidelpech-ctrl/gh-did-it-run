@@ -1,0 +1,11 @@
+META	repo	o/r
+META	pr	7
+META	base	main
+META	sha	7777777aaaa
+META	total	1
+RULE	gate	15368
+C	gate	SUCCESS	COMPLETED	30	github-actions	15368	500	CI	true
+J	30	Set up job	success
+J	30	Run tests	skipped
+J	30	Post Run actions/checkout	skipped
+J	30	Complete job	success

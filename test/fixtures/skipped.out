@@ -1,0 +1,3 @@
+o/r#3  base=main  head=3333333  checks=2  required=1
+  DEFECT    REQUIRED_SKIPPED  gate  - conclusion SKIPPED (counted as passing by GitHub for a required check)
+verdict: DEFECT (1 defect(s))

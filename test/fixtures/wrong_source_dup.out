@@ -1,0 +1,3 @@
+o/r#6  base=main  head=6666666  checks=2  required=1
+  DEFECT    REQUIRED_WRONG_SOURCE  gate  - required integration_id=any; published by: github-actions[15368] (CI), other-app[999] (Other)
+verdict: DEFECT (1 defect(s))

@@ -1,0 +1,11 @@
+META	repo	o/r
+META	pr	9
+META	base	main
+META	sha	9999999aaaa
+META	total	5
+RULE	gate	15368
+C	gate	SUCCESS	COMPLETED	10	github-actions	15368	500	CI	true
+C	job-a	SKIPPED	COMPLETED	11	github-actions	15368	500	CI	false
+C	job-b	CANCELLED	COMPLETED	12	github-actions	15368	500	CI	false
+C	job-c	SUCCESS	COMPLETED	13	github-actions	15368	500	CI	false
+C	other-run	SKIPPED	COMPLETED	14	github-actions	15368	600	CI2	false

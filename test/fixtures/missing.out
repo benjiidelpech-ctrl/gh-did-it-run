@@ -1,0 +1,4 @@
+o/r#2  base=main  head=2222222  checks=2  required=2
+  ok        gate  [SUCCESS]
+  DEFECT    REQUIRED_MISSING  secret  - no check or status with this name on the head commit
+verdict: DEFECT (1 defect(s))

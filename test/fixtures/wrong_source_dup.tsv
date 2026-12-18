@@ -1,0 +1,8 @@
+META	repo	o/r
+META	pr	6
+META	base	main
+META	sha	6666666aaaa
+META	total	2
+RULE	gate	0
+C	gate	SUCCESS	COMPLETED	10	github-actions	15368	500	CI	true
+C	gate	SUCCESS	COMPLETED	11	other-app	999	501	Other	true

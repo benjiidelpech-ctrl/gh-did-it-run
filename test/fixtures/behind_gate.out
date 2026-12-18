@@ -1,0 +1,4 @@
+o/r#9  base=main  head=9999999  checks=5  required=1
+  ok        gate  [SUCCESS]
+  info      BEHIND_THE_GATE  gate  - 2 other job(s) in the same workflow run SKIPPED or CANCELLED: job-a, job-b
+verdict: CLEAN
