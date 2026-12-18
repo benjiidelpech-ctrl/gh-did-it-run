@@ -7,6 +7,7 @@
 #   branch.out / branch.fail          branch endpoint (already filtered by the tool's jq)
 #   <name>.json            RAW response body used instead of <name>.out: the real
 #                          jq runs on it with the --jq filter the tool sent
+#   <name>.failbody        written on stdout when <name>.fail makes the call fail (as gh does)
 #   branch_pr                number returned for the current branch (default 7)
 d="${FAKE_GH_DIR:?FAKE_GH_DIR not set}"
 ALL_ARGS=("$@")
@@ -26,6 +27,8 @@ serve() { # name
   fi
   if [ -f "$d/$1.fail" ]; then
     cat "$d/$1.fail" >&2
+    # the real gh writes the error body of a failed call on STDOUT
+    [ ! -f "$d/$1.failbody" ] || cat "$d/$1.failbody"
     exit 1
   fi
   [ -f "$d/$1.out" ] && cat "$d/$1.out"

@@ -48,10 +48,10 @@ done
 n=$((n + 1))
 kdir=$(mktemp -d "${TMPDIR:-/tmp}/did-it-run-test.XXXXXX")
 live=$(PATH="$PWD/test/fakebin:$PATH" FAKE_GH_DIR="$PWD/test/gh/protection_403" \
-  ./gh-did-it-run -R o/r 7 --keep "$kdir/kept" 2>&1)
+  ./gh-did-it-run -R o/r 7 --keep "$kdir/kept" 2>/dev/null)
 live_rc=$?
 if [ -f "$kdir/kept/data.tsv" ]; then
-  replay=$(./gh-did-it-run --from-data "$kdir/kept/data.tsv" 2>&1)
+  replay=$(./gh-did-it-run --from-data "$kdir/kept/data.tsv" 2>/dev/null)
   replay_rc=$?
 else
   replay="(no kept data)"
@@ -59,13 +59,30 @@ else
 fi
 rm -rf "$kdir"
 if [ "$live_rc" = 2 ] && [ "$replay_rc" = 2 ] && [ "$live" = "$replay" ] &&
-  [ "$live" = "$(cat test/gh/protection_403/out)" ]; then
+  [ "$live" = "$(grep -v "^gh did-it-run: warning" test/gh/protection_403/out)" ]; then
   echo "PASS keep_replay"
 else
   failed=$((failed + 1))
   echo "FAIL keep_replay (live rc=$live_rc, replay rc=$replay_rc)"
   diff <(printf '%s\n' "$live") <(printf '%s\n' "$replay") | sed 's/^/    /' | head -20
 fi
+
+# The real gh writes the error body of a failed call on stdout. Whatever the
+# call, that body must never reach the data the verdict is computed from.
+for d in test/gh/*/; do
+  d=${d%/}
+  ls "$d"/*.failbody >/dev/null 2>&1 || continue
+  n=$((n + 1))
+  kd=$(mktemp -d "${TMPDIR:-/tmp}/did-it-run-keep.XXXXXX")
+  PATH="$PWD/test/fakebin:$PATH" FAKE_GH_DIR="$PWD/$d" ./gh-did-it-run $(cat "$d/args") --keep "$kd/k" >/dev/null 2>&1
+  if [ -f "$kd/k/data.tsv" ] && ! grep -q '^{' "$kd/k/data.tsv"; then
+    echo "PASS body_not_in_data/$(basename "$d")"
+  else
+    failed=$((failed + 1))
+    echo "FAIL body_not_in_data/$(basename "$d") (an error body reached the data)"
+  fi
+  rm -rf "$kd"
+done
 
 # An unexpected failure inside the tool (here: its temp directory vanishes) must
 # end loudly with exit 2 and the failing command on stderr, never a silent exit 1.

@@ -30,10 +30,14 @@ classic branch protection cannot be read either directly or through the branch e
 (a refused call, or a body that carries no list of required checks), the verdict is
 `UNREADABLE` (exit 2, and
 `required_readable` is `false` in `--json`), never `CLEAN`. A defect found on a
-required check that was read still gives exit 1. A failed API call (including a network
-error or a 5xx) is cited in the `source` lines with its status (`error` when none), is
-reported on stderr, and never turns into exit 1. An unexpected internal failure also
-ends with exit 2 and the failing command on stderr.
+required check that was read still gives exit 1. Every failed API call, whatever its status (a 4xx, a 5xx, or a network error with no
+status), is cited in the `source` lines (status `error` when none) and never turns into
+exit 1. It is also reported on stderr as `gh did-it-run: warning: ...`, with one
+exception: the answer of the classic protection endpoint is not reported when the branch
+endpoint then settles the question (that 404 or 403 is the normal answer for a branch with
+no classic protection, or for a token without admin rights). If the branch endpoint cannot
+settle it either, the classic answer is reported too, and the verdict is `UNREADABLE`.
+An unexpected internal failure also ends with exit 2 and the failing command on stderr.
 
 ## Evidence
 
@@ -110,14 +114,18 @@ verdict: DEFECT (1 defect(s))
   rights) gave no clear list of required checks, because a required check may then be missing.
 - Only the head commit of the pull request is inspected. Merge queue runs are not.
 - Required workflows defined in rulesets are not read.
-- `--deep` costs one API call per required job and only understands GitHub Actions jobs.
+- `--deep` costs one API call per required job published by GitHub Actions. A required check
+  published by another app (a CLA bot, an external CI) has no step data: the report says so
+  in a `note` line (`no step data, <check> published by <app>, not GitHub Actions`), and the
+  verdict is the same as without `--deep`. If the steps of a GitHub Actions job cannot be
+  read, the verdict is `UNREADABLE`.
   `HOLLOW_GREEN` is a heuristic: some jobs legitimately do all their work in one step.
 - Skipped jobs behind a gate are often intended (path filters, conditions). `BEHIND_THE_GATE`
   tells you they exist, not that they should have run.
 
 ## Tests
 
-`test/run.sh` classifies the fixtures in `test/fixtures/` and runs the whole command
+`bash test-fast.sh` (which runs `test/run.sh`) classifies the fixtures in `test/fixtures/` and runs the whole command
 against a test double of `gh` (`test/fakebin/gh`, `test/gh/`), without network access.
 
 ## More

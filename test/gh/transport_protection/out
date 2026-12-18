@@ -1,5 +1,5 @@
-gh did-it-run: warning: GET repos/o/r/branches/main/protection/required_status_checks failed (error): gh: error connecting to api.github.com
 gh did-it-run: warning: GET repos/o/r/branches/main failed (error): gh: error connecting to api.github.com
+gh did-it-run: warning: GET repos/o/r/branches/main/protection/required_status_checks failed (error): gh: error connecting to api.github.com
 o/r#7  base=main  head=1111111  checks=3  required=1
   source    POST graphql -> 200
   source    GET repos/o/r/rules/branches/main -> 200

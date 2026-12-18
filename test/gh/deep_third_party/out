@@ -1,0 +1,8 @@
+o/r#7  base=main  head=1111111  checks=2  required=1
+  source    POST graphql -> 200
+  source    GET repos/o/r/rules/branches/main -> 200
+  source    GET repos/o/r/branches/main/protection/required_status_checks -> 404
+  source    GET repos/o/r/branches/main -> 200
+  ok        license/cla  [SUCCESS]
+  note      --deep: no step data, license/cla published by cla-assistant, not GitHub Actions
+verdict: CLEAN

@@ -17,7 +17,7 @@ set -Eeuo pipefail
 # with a silent exit 1 (1 means "defect on a required check").
 trap 'st=$?; echo "gh did-it-run: unexpected failure (exit $st) at line $LINENO: $BASH_COMMAND" >&2; exit 2' ERR
 
-VERSION="0.1.4"
+VERSION="0.1.5"
 
 usage() {
   cat <<'EOF'
@@ -29,6 +29,7 @@ really ran. Without PR, the pull request of the current branch is used.
 Options:
   -R, --repo owner/repo   repository (default: current directory's repository)
       --deep              also read job steps to detect hollow green checks
+                          (GitHub Actions jobs only; other apps get a note)
       --json              machine-readable output
       --from-data FILE    classify a previously saved data file (no network)
       --keep DIR          keep the raw data read from GitHub in DIR/data.tsv
@@ -37,6 +38,8 @@ Options:
       --version           print version
 
 Each report cites the API calls the verdict rests on ("source" lines).
+A failed call is also reported on stderr, except the classic protection call
+when the branch endpoint settles the question.
 -R needs an explicit PR number; without -R the current branch is used.
 
 Exit codes: 0 clean, 1 defect on a required check, 2 usage/API error or
@@ -120,7 +123,15 @@ GQL_JQ='.data.repository.pullRequest as $p
   end'
 
 # Records "SRC endpoint status" so the report can cite what the verdict rests on.
-# $1 output file, $2 endpoint, $3 stderr file of the call, $4 exit status of the call.
+# $1 output file, $2 endpoint, $3 stderr file of the call, $4 exit status of the call,
+# $5 optional "quiet": do not warn here (the caller warns later if it still matters).
+# Sets LAST_ST to the status. Every failed call is reported on stderr, except the
+# classic protection call, which is "quiet": it is reported only when the branch
+# endpoint could not settle it ("Branch not protected" is never reported).
+LAST_ST=200
+warn_call() { # endpoint status stderr-file
+  echo "gh did-it-run: warning: $1 failed ($2): $(head -1 "$3")" >&2
+}
 note_source() {
   local st=200
   if [ "$4" != 0 ]; then
@@ -128,11 +139,9 @@ note_source() {
     # errors carry no HTTP status) and must not fail under pipefail.
     st=$(awk 'match($0, /HTTP [0-9]+/) { print substr($0, RSTART + 5, RLENGTH - 5); exit }' "$3")
     st=${st:-error}
-    case "$st" in
-      4??) ;;
-      *) echo "gh did-it-run: warning: $2 failed ($st): $(head -1 "$3")" >&2 ;;
-    esac
+    if [ "${5:-}" != quiet ]; then warn_call "$2" "$st" "$3"; fi
   fi
+  LAST_ST=$st
   printf 'SRC\t%s\t%s\n' "$2" "$st" >>"$1"
 }
 
@@ -209,12 +218,15 @@ EOF
      then .checks[] | "RULE\t\(.context)\t\(.app_id // 0)"
      else (.contexts | arrays | .[]) | "RULE\t\(.)\t0" end)'
   local usable='((.checks | type) == "array") or ((.contexts | type) == "array")'
-  local classic_ok=0
+  local classic_ok=0 classic_rc classic_st
   rc_call=0
   gh api "repos/$repo/branches/$ebase/protection/required_status_checks" \
     --jq "if $usable then $emit else \"UNKNOWN\" end" \
     >"$tmp/call" 2>"$errf" || rc_call=$?
-  note_source "$out" "GET repos/$repo/branches/$ebase/protection/required_status_checks" "$errf" "$rc_call"
+  note_source "$out" "GET repos/$repo/branches/$ebase/protection/required_status_checks" "$errf" "$rc_call" quiet
+  classic_rc=$rc_call
+  classic_st=$LAST_ST
+  cp "$errf" "$tmp/classic.err"
   if [ "$rc_call" = 0 ] && [ "$(head -1 "$tmp/call")" = OKB ]; then
     tail -n +2 "$tmp/call" >>"$out"
     classic_ok=1
@@ -236,17 +248,24 @@ EOF
       tail -n +2 "$tmp/call" >>"$out"
     else
       printf 'META\tprotection_unreadable\ttrue\n' >>"$out"
+      # The classic answer is only reported when the fallback could not settle it.
+      if [ "$classic_rc" != 0 ]; then
+        warn_call "GET repos/$repo/branches/$ebase/protection/required_status_checks" "$classic_st" "$tmp/classic.err"
+      else
+        echo "gh did-it-run: warning: GET repos/$repo/branches/$ebase/protection/required_status_checks returned no list of required checks" >&2
+      fi
     fi
   fi
 
   if [ "$deep" = 1 ]; then
-    # job ids of required check runs that ended SUCCESS
+    # job ids of required check runs that ended SUCCESS and were published by
+    # GitHub Actions (the jobs endpoint knows nothing about other apps)
     local ids id
     ids=$(awk -F'\t' '
       $1=="RULE" {req[$2]=1}
       $1=="C" && $10=="true" {req[$2]=1}
-      $1=="C" {n++; nm[n]=$2; cc[n]=$3; id[n]=$5}
-      END {for (i=1;i<=n;i++) if (req[nm[i]] && cc[i]=="SUCCESS" && id[i]!="") print id[i]}' "$out")
+      $1=="C" {n++; nm[n]=$2; cc[n]=$3; id[n]=$5; ap[n]=$6}
+      END {for (i=1;i<=n;i++) if (req[nm[i]] && cc[i]=="SUCCESS" && id[i]!="" && ap[i]=="github-actions") print id[i]}' "$out")
     for id in $ids; do
       rc_call=0
       gh api "repos/$repo/actions/jobs/$id" \
@@ -350,6 +369,8 @@ END {
             }
             if (useful > 0 && ok == 0) { cls = "HOLLOW_GREEN"
               detail = "SUCCESS but all " useful " useful step(s) were skipped" }
+          } else if (deep == 1 && ctype[f] == "C" && capp[f] != "github-actions") {
+            noact[++nnoact] = name " published by " (capp[f] == "" ? "an unknown app" : capp[f])
           } else if (deep == 1 && ctype[f] == "C") {
             nodeep++
           }
@@ -410,6 +431,7 @@ END {
     if (nreq == 0) print "  note      no required check could be read (none configured, or not readable with this token)"
     if (unreadable) print "  note      required checks may be incomplete: the branch rules or protection could not be read with this token"
     if (jobsunread) print "  note      --deep: some job steps could not be read, hollow checks may be missed"
+    for (i = 1; i <= nnoact; i++) printf "  note      --deep: no step data, %s, not GitHub Actions\n", noact[i]
     if (nodeep > 0) printf "  note      --deep: no step data for %d successful required check run(s)\n", nodeep
     if (rc == 1) printf "verdict: DEFECT (%d defect(s))\n", ndef
     else printf "verdict: %s\n", verdict
