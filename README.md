@@ -31,8 +31,15 @@ gh did-it-run https://github.com/cli/cli/pull/15377
 gh did-it-run https://github.com/cli/cli/pull/15377/files?diff=split#top
 ```
 
+`-R` also takes the address of the repository, as `gh` does: `-R https://github.com/cli/cli`
+(with `.git`, a trailing slash or a tail such as `/pulls`, `?...`, `#...`), `-R github.com/cli/cli`
+and the `www.github.com` forms give exactly the output of `-R cli/cli`. `www.github.com` is
+`github.com` everywhere. Any other host, a port or credentials in the address are refused with
+exit `2`. A pull request address without `https://` is refused too, with a message asking for the
+full address.
+
 The repository comes from the address (anything after `/pull/<n>` is ignored). If `-R` is also
-given it must name the same repository (case is ignored), otherwise the exit code is `2`. Only
+given it must name the same repository (case is ignored; an address is accepted there too), otherwise the exit code is `2`. Only
 `github.com` addresses are read: an address on another host, an issue address or a malformed one
 ends with exit `2`, and so does `GH_HOST` set to another host (the tool never reads another host
 in place of the one in the address).

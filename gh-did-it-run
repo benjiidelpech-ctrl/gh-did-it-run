@@ -30,7 +30,8 @@ PR is a number, or the address of a pull request on github.com
 (https://github.com/owner/repo/pull/15377, with or without /files, /checks, ?...).
 
 Options:
-  -R, --repo owner/repo   repository (default: current directory's repository)
+  -R, --repo owner/repo   repository: owner/repo or https://github.com/owner/repo
+                          (default: current directory's repository)
       --deep              also read job steps to detect hollow green checks
                           (GitHub Actions jobs only; other apps get a note)
       --json              machine-readable output
@@ -50,7 +51,7 @@ not called wrong: the report says so and the verdict is UNREADABLE.
 When a required name has several records (re-runs, a check run and a commit
 status), the newest record of each series (type, app, workflow) counts and every
 series must pass; if the newest cannot be established the verdict is UNREADABLE.
--R needs an explicit PR number or address (which must name the same repository); without -R the current branch is used.
+-R takes owner/repo or a github.com address of the repository; with -R give the PR number or address (the same repository); without -R the current branch is used.
 With --json, "required_readable" is false whenever the verdict is UNREADABLE.
 
 Exit codes: 0 clean, 1 defect on a required check, 2 usage/API error or
@@ -134,38 +135,75 @@ while [ $# -gt 0 ]; do
   shift
 done
 
-# A pasted pull request address gives the repository and the number. Only github.com is read
-# (this tool never reads another host, and never reads github.com in its place). The pieces
-# are checked like -R and the number: an owner, a repository name and digits, nothing else.
-case "$pr" in
-  http://* | https://*)
-    pr_url="$pr"
-    rest="${pr#*://}"
-    rest="${rest%%[?#]*}"
-    u_host="${rest%%/*}"
-    case "$rest" in */*) rest="${rest#*/}" ;; *) rest="" ;; esac
-    case "$(printf '%s' "$u_host" | tr 'A-Z' 'a-z')" in
-      github.com) ;;
-      *) die "pull request address for host $u_host: only github.com is supported: $pr_url" ;;
+# A repository (-R) or a pasted pull request address is read by one function. Accepted:
+# owner/repo, [www.]github.com/owner/repo, and the same with https:// or http:// in front, with
+# ".git", a trailing slash or a tail (/pulls, ?..., #...). Only github.com is read (this tool
+# never reads another host, and never reads github.com in its place): another host, a port or
+# credentials in the address are refused. The pieces are checked: an owner, a repository name,
+# nothing else. Sets u_owner, u_name and u_tail (the path after the repository name).
+parse_repo_spec() { # $1 = text, $2 = "plain" when owner/repo is allowed without a host
+  local s="$1" host="" first lower
+  u_tail=""
+  s="${s%%[?#]*}"
+  lower=$(printf '%s' "$s" | tr 'A-Z' 'a-z')
+  case "$lower" in
+    http://* | https://*)
+      s="${s#*://}"; host="${s%%/*}"
+      case "$s" in */*) s="${s#*/}" ;; *) s="" ;; esac ;;
+    *)
+      first="${s%%/*}"
+      case "$first" in
+        *.* | *:* | *@*)
+          host="$first"
+          case "$s" in */*) s="${s#*/}" ;; *) s="" ;; esac ;;
+      esac ;;
+  esac
+  if [ -n "$host" ]; then
+    case "$(printf '%s' "$host" | tr 'A-Z' 'a-z')" in
+      github.com | www.github.com) ;;
+      *) die "host $host is not supported, only github.com is read: $1" ;;
     esac
     case "${GH_HOST:-github.com}" in
       github.com) ;;
-      *) die "GH_HOST is $GH_HOST, but the address is on github.com: unset GH_HOST or give the number with -R" ;;
+      *) die "GH_HOST is $GH_HOST, but the address is on github.com: unset GH_HOST" ;;
     esac
-    IFS=/ read -r u_owner u_name u_kind u_num _ <<EOF
-$rest
+  fi
+  IFS=/ read -r u_owner u_name u_tail <<EOF
+$s
 EOF
-    [ "$u_kind" = pull ] || die "not a pull request address (expected https://github.com/owner/repo/pull/NUMBER): $pr_url"
-    case "$u_owner" in '' | *[!A-Za-z0-9-]*) die "bad owner in the pull request address: $pr_url" ;; esac
-    case "$u_name" in '' | *[!A-Za-z0-9._-]*) die "bad repository name in the pull request address: $pr_url" ;; esac
-    case "$u_num" in '' | *[!0-9]*) die "bad pull request number in the address: $pr_url" ;; esac
-    if [ "$repo_given" = 1 ]; then
-      if [ "$(printf '%s' "$repo" | tr 'A-Z' 'a-z')" != "$(printf '%s' "$u_owner/$u_name" | tr 'A-Z' 'a-z')" ]; then
-        die "-R $repo does not match the repository of the address ($u_owner/$u_name)"
-      fi
-    fi
-    repo="$u_owner/$u_name"
-    pr="$u_num" ;;
+  u_name="${u_name%.git}"
+  case "$u_owner" in '' | *[!A-Za-z0-9-]*) die "repository must be owner/repo (or an https://github.com/owner/repo address), got: $1" ;; esac
+  case "$u_name" in '' | . | .. | *[!A-Za-z0-9._-]*) die "repository must be owner/repo (or an https://github.com/owner/repo address), got: $1" ;; esac
+  if [ -z "$host" ] && [ -n "$u_tail" ]; then
+    die "repository must be owner/repo (or an https://github.com/owner/repo address), got: $1"
+  fi
+}
+
+if [ "$repo_given" = 1 ]; then
+  parse_repo_spec "$repo"
+  repo="$u_owner/$u_name"
+fi
+
+case "$pr" in
+  */*)
+    case "$(printf '%s' "$pr" | tr 'A-Z' 'a-z')" in
+      http://* | https://*)
+        pr_url="$pr"
+        given_repo=""
+        [ "$repo_given" = 1 ] && given_repo="$repo"
+        parse_repo_spec "$pr_url"
+        IFS=/ read -r u_kind u_num _ <<EOF
+$u_tail
+EOF
+        [ "$u_kind" = pull ] || die "not a pull request address (expected https://github.com/owner/repo/pull/NUMBER): $pr_url"
+        case "$u_num" in '' | *[!0-9]*) die "bad pull request number in the address: $pr_url" ;; esac
+        if [ -n "$given_repo" ] && [ "$(printf '%s' "$given_repo" | tr 'A-Z' 'a-z')" != "$(printf '%s' "$u_owner/$u_name" | tr 'A-Z' 'a-z')" ]; then
+          die "-R $given_repo does not match the repository of the address ($u_owner/$u_name)"
+        fi
+        repo="$u_owner/$u_name"
+        pr="$u_num" ;;
+      *) die "give the full address of the pull request (https://github.com/owner/repo/pull/NUMBER) or its number, got: $pr" ;;
+    esac ;;
 esac
 
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/did-it-run.XXXXXX")

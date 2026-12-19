@@ -1,1 +1,1 @@
-gh did-it-run: bad owner in the pull request address: https://github.com/o%2Fx/r/pull/7
+gh did-it-run: repository must be owner/repo (or an https://github.com/owner/repo address), got: https://github.com/o%2Fx/r/pull/7
