@@ -200,8 +200,18 @@ for f in test/fixtures/ctrl_*.tsv; do
   want_out_f="$b.out"; [ -f "$b.nojq.out" ] && want_out_f="$b.nojq.out"
   want_rc_f="$b.rc"; [ -f "$b.nojq.rc" ] && want_rc_f="$b.nojq.rc"
   want_rc=$(cat "$want_rc_f")
-  got_out=$(PATH="$nojq" ./gh-did-it-run --from-data "$f" $args 2>&1)
+  ntd=$(mktemp -d "${TMPDIR:-/tmp}/did-it-run-ntd.XXXXXX")
+  got_out=$(TMPDIR="$ntd" PATH="$nojq" ./gh-did-it-run --from-data "$f" $args 2>&1)
   got_rc=$?
+  left=$(ls -A "$ntd" | wc -l)
+  rm -rf "$ntd"
+  n=$((n + 1))
+  if [ "$left" -ne 0 ]; then
+    failed=$((failed + 1))
+    echo "FAIL nojq/$(basename "$b") leaves $left temporary file(s) behind"
+  else
+    echo "PASS nojq/$(basename "$b") leaves nothing behind"
+  fi
   want_out=$(cat "$want_out_f")
   if [ "$got_rc" = "$want_rc" ] && [ "$got_out" = "$want_out" ]; then
     echo "PASS nojq/$(basename "$b")"
@@ -231,7 +241,45 @@ for d in test/nojq/*/; do
   so=$(PATH="$nojq" FAKE_JQ="$real_jq" FAKE_GH_DIR="$PWD/$d" ./gh-did-it-run $args 2>/dev/null)
   check_hygiene "nojq/$(basename "$d")" "$got_out" "$so" "$args"
 done
+# A temporary file that cannot be created without jq ends with exit 2 and a message that
+# carries the tool's prefix (here a mktemp that fails only for the cleaning file).
+nm=$(mktemp -d "${TMPDIR:-/tmp}/did-it-run-nm.XXXXXX")
+for t in "$nojq"/*; do ln -s "$(readlink "$t")" "$nm/$(basename "$t")"; done
+rm -f "$nm/mktemp"
+real_mktemp=$(type -P mktemp)
+printf '#!/bin/bash\ncase "$*" in *did-it-run-c.*) echo "mktemp: stub failure" >&2; exit 1 ;; esac\nexec %s "$@"\n' "$real_mktemp" >"$nm/mktemp"
+chmod +x "$nm/mktemp"
+n=$((n + 1))
+merr=$(PATH="$nm" ./gh-did-it-run --from-data test/fixtures/ctrl_nul.tsv 2>&1 >/dev/null)
+mrc=$?
+rm -rf "$nm"
+case "$merr" in
+  *"gh did-it-run: cannot create a temporary file"*) mok=1 ;;
+  *) mok=0 ;;
+esac
+if [ "$mrc" = 2 ] && [ "$mok" = 1 ]; then
+  echo "PASS nojq/mktemp_failure_has_prefix"
+else
+  failed=$((failed + 1))
+  echo "FAIL nojq/mktemp_failure_has_prefix (rc=$mrc, stderr=$merr)"
+fi
 rm -rf "$nojq"
+
+# GH_HOST names another host: an address on github.com is refused, never read there.
+n=$((n + 1))
+hout=$(GH_HOST=ghe.example.com PATH="$PWD/test/fakebin:$PATH" FAKE_GH_DIR="$PWD/test/gh/url_plain" \
+  ./gh-did-it-run https://github.com/o/r/pull/7 2>&1)
+hrc=$?
+case "$hout" in
+  "gh did-it-run: GH_HOST is ghe.example.com"*) hok=1 ;;
+  *) hok=0 ;;
+esac
+if [ "$hrc" = 2 ] && [ "$hok" = 1 ]; then
+  echo "PASS url_refused_with_other_gh_host"
+else
+  failed=$((failed + 1))
+  echo "FAIL url_refused_with_other_gh_host (rc=$hrc, out=$hout)"
+fi
 
 if [ "$n" -eq 0 ]; then
   echo "BLOCKED: no fixture found" >&2

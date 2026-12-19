@@ -18,14 +18,16 @@ set -Eeuo pipefail
 # with a silent exit 1 (1 means "defect on a required check").
 trap 'st=$?; echo "gh did-it-run: unexpected failure (exit $st) at line $LINENO: $BASH_COMMAND" >&2; exit 2' ERR
 
-VERSION="0.1.9"
+VERSION="0.1.10"
 
 usage() {
   cat <<'EOF'
-Usage: gh did-it-run [PR] [-R owner/repo] [--deep] [--json]
+Usage: gh did-it-run [PR | URL] [-R owner/repo] [--deep] [--json]
 
 Checks, for the head commit of a pull request, that every REQUIRED check
 really ran. Without PR, the pull request of the current branch is used.
+PR is a number, or the address of a pull request on github.com
+(https://github.com/owner/repo/pull/15377, with or without /files, /checks, ?...).
 
 Options:
   -R, --repo owner/repo   repository (default: current directory's repository)
@@ -48,7 +50,7 @@ not called wrong: the report says so and the verdict is UNREADABLE.
 When a required name has several records (re-runs, a check run and a commit
 status), the newest record of each series (type, app, workflow) counts and every
 series must pass; if the newest cannot be established the verdict is UNREADABLE.
--R needs an explicit PR number; without -R the current branch is used.
+-R needs an explicit PR number or address (which must name the same repository); without -R the current branch is used.
 With --json, "required_readable" is false whenever the verdict is UNREADABLE.
 
 Exit codes: 0 clean, 1 defect on a required check, 2 usage/API error or
@@ -73,7 +75,7 @@ C1SED=$(printf 's/\302[\200-\237]/?/g;s/\342\200[\250-\256]/?/g;s/\342\201[\246-
 # stdin -> stdout; $1 = the tr set of the C0 controls to replace
 nojq_clean() {
   local f
-  f=$(mktemp "${TMPDIR:-/tmp}/did-it-run-c.XXXXXX") || exit 2
+  f=$(mktemp "${TMPDIR:-/tmp}/did-it-run-c.XXXXXX") || { echo "gh did-it-run: cannot create a temporary file" >&2; exit 2; }
   LC_ALL=C tr "$1" '?' >"$f"
   if LC_ALL=C grep -q -v -E "^($U8)*\$" "$f"; then LC_ALL=C tr '\200-\377' '?' <"$f"; else LC_ALL=C sed -E "$C1SED" <"$f"; fi
   rm -f "$f"
@@ -131,6 +133,40 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
+
+# A pasted pull request address gives the repository and the number. Only github.com is read
+# (this tool never reads another host, and never reads github.com in its place). The pieces
+# are checked like -R and the number: an owner, a repository name and digits, nothing else.
+case "$pr" in
+  http://* | https://*)
+    pr_url="$pr"
+    rest="${pr#*://}"
+    rest="${rest%%[?#]*}"
+    u_host="${rest%%/*}"
+    case "$rest" in */*) rest="${rest#*/}" ;; *) rest="" ;; esac
+    case "$(printf '%s' "$u_host" | tr 'A-Z' 'a-z')" in
+      github.com) ;;
+      *) die "pull request address for host $u_host: only github.com is supported: $pr_url" ;;
+    esac
+    case "${GH_HOST:-github.com}" in
+      github.com) ;;
+      *) die "GH_HOST is $GH_HOST, but the address is on github.com: unset GH_HOST or give the number with -R" ;;
+    esac
+    IFS=/ read -r u_owner u_name u_kind u_num _ <<EOF
+$rest
+EOF
+    [ "$u_kind" = pull ] || die "not a pull request address (expected https://github.com/owner/repo/pull/NUMBER): $pr_url"
+    case "$u_owner" in '' | *[!A-Za-z0-9-]*) die "bad owner in the pull request address: $pr_url" ;; esac
+    case "$u_name" in '' | *[!A-Za-z0-9._-]*) die "bad repository name in the pull request address: $pr_url" ;; esac
+    case "$u_num" in '' | *[!0-9]*) die "bad pull request number in the address: $pr_url" ;; esac
+    if [ "$repo_given" = 1 ]; then
+      if [ "$(printf '%s' "$repo" | tr 'A-Z' 'a-z')" != "$(printf '%s' "$u_owner/$u_name" | tr 'A-Z' 'a-z')" ]; then
+        die "-R $repo does not match the repository of the address ($u_owner/$u_name)"
+      fi
+    fi
+    repo="$u_owner/$u_name"
+    pr="$u_num" ;;
+esac
 
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/did-it-run.XXXXXX")
 data=""
@@ -546,7 +582,7 @@ END {
   if (ndef > 0) rc = 1
   else if (nreq == 0 || unreadable || jobsunread || npubunk > 0 || nambig > 0 || nsan > 0) rc = 2
   verdict = (rc == 1) ? "DEFECT" : (rc == 2 ? "UNREADABLE" : "CLEAN")
-  head = meta["sha"]; total = ("total" in meta) ? meta["total"] : nc
+  head = meta["sha"]; total = (("total" in meta) ? meta["total"] : nc) + 0
 
   if (json == 1) {
     printf "{\"repo\":\"%s\",\"pr\":%d,\"base\":\"%s\",\"head\":\"%s\",\"checks_total\":%d,\"required_readable\":%s,\"required\":[",

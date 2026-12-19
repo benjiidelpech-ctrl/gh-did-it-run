@@ -18,11 +18,24 @@ Requires only the `gh` CLI, authenticated, with read access to the repository.
 ## Usage
 
 ```
-gh did-it-run [PR] [-R owner/repo] [--deep] [--json] [--keep DIR]
+gh did-it-run [PR | URL] [-R owner/repo] [--deep] [--json] [--keep DIR]
 ```
 
 Without `PR` and without `-R`, the pull request of the current branch is used. With `-R`,
-give the pull request number.
+give the pull request number or address.
+
+`PR` is a number, or the address of a pull request as pasted from the browser:
+
+```
+gh did-it-run https://github.com/cli/cli/pull/15377
+gh did-it-run https://github.com/cli/cli/pull/15377/files?diff=split#top
+```
+
+The repository comes from the address (anything after `/pull/<n>` is ignored). If `-R` is also
+given it must name the same repository (case is ignored), otherwise the exit code is `2`. Only
+`github.com` addresses are read: an address on another host, an issue address or a malformed one
+ends with exit `2`, and so does `GH_HOST` set to another host (the tool never reads another host
+in place of the one in the address).
 
 Exit codes: `0` nothing found, `1` defect on a required check, `2` usage or API error,
 or required checks that could not be read. When the branch rules cannot be read, or the
