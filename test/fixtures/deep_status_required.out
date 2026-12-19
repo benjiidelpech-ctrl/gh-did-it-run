@@ -1,0 +1,4 @@
+o/r#26  base=main  head=2626262  checks=2  required=1
+  ok        license/cla  [SUCCESS]
+  note      --deep: no step data, license/cla published by a commit status, not GitHub Actions
+verdict: CLEAN

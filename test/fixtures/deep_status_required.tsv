@@ -1,0 +1,10 @@
+META	repo	o/r
+META	pr	26
+META	base	main
+META	sha	26262626262626aaaa
+META	total	2
+RULE	license/cla	0
+C	build	SUCCESS	COMPLETED	10	github-actions	15368	500	CI	false
+S	license/cla	SUCCESS	true
+J	10	Set up job	success
+J	10	Run tests	success

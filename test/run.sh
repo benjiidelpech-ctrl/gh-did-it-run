@@ -25,6 +25,56 @@ for f in test/fixtures/*.tsv; do
   fi
 done
 
+# Order independence: the verdict, the exit code and every report line must not
+# depend on the order in which GraphQL returned the records (C and S lines).
+# Every permutation of a fixture with 2 to 4 records is classified and compared
+# (lines sorted, so only the content counts) with the same fixture in file order.
+permute() { # permute PREFIX INDEX...: prints every ordering, indexes joined by "|"
+  local pre="$1" i rest
+  shift
+  if [ $# -eq 0 ]; then printf '%s\n' "$pre"; return; fi
+  for ((i = 1; i <= $#; i++)); do
+    rest=("${@:1:i-1}" "${@:i+1}")
+    permute "$pre${pre:+|}${!i}" "${rest[@]}"
+  done
+}
+run_sorted() { # run_sorted FILE ARGS...: sorted report, then "rc=N" on the last line
+  local file="$1" out rc
+  shift
+  out=$(./gh-did-it-run --from-data "$file" "$@" 2>&1)
+  rc=$?
+  printf '%s\n' "$out" | sort
+  echo "rc=$rc"
+}
+for f in test/fixtures/*.tsv; do
+  b=${f%.tsv}
+  recs=()
+  while IFS= read -r line; do recs+=("$line"); done < <(grep -E "^[CS]$(printf '\t')" "$f")
+  nrec=${#recs[@]}
+  if [ "$nrec" -lt 2 ] || [ "$nrec" -gt 4 ]; then continue; fi
+  n=$((n + 1))
+  args=()
+  [ -f "$b.args" ] && read -r -a args <"$b.args"
+  pdir=$(mktemp -d "${TMPDIR:-/tmp}/did-it-run-perm.XXXXXX")
+  base=$(run_sorted "$f" "${args[@]+"${args[@]}"}")
+  bad=""
+  while IFS= read -r order; do
+    {
+      grep -v -E "^[CS]$(printf '\t')" "$f"
+      IFS='|' read -r -a ix <<<"$order"
+      for i in "${ix[@]}"; do printf '%s\n' "${recs[$i]}"; done
+    } >"$pdir/d.tsv"
+    if [ "$(run_sorted "$pdir/d.tsv" "${args[@]+"${args[@]}"}")" != "$base" ]; then bad="$order"; break; fi
+  done < <(permute "" $(seq 0 $((nrec - 1))))
+  rm -rf "$pdir"
+  if [ -z "$bad" ]; then
+    echo "PASS permute/$(basename "$b")"
+  else
+    failed=$((failed + 1))
+    echo "FAIL permute/$(basename "$b") (order $bad changes the report or the exit code)"
+  fi
+done
+
 # Cases that run the whole command against a test double of gh (test/fakebin/gh,
 # no network). Each test/gh/NAME/ holds args, rc, out and the data the double serves.
 for d in test/gh/*/; do

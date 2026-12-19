@@ -10,14 +10,15 @@
 #   META  key value            repo, pr, base, sha, total
 #   RULE  name integration_id  required check (0 = any source)
 #   C     name conclusion status databaseId appSlug appId runId workflow isRequired
-#   S     name state isRequired            (commit status)
+#         startedAt suiteCreatedAt         (last two: absent in files saved by 0.1.6 and before)
+#   S     name state isRequired createdAt  (commit status; createdAt absent before 0.1.7)
 #   J     jobDatabaseId stepName stepConclusion
 set -Eeuo pipefail
 # Any command that fails unexpectedly ends the run loudly with exit 2, never
 # with a silent exit 1 (1 means "defect on a required check").
 trap 'st=$?; echo "gh did-it-run: unexpected failure (exit $st) at line $LINENO: $BASH_COMMAND" >&2; exit 2' ERR
 
-VERSION="0.1.6"
+VERSION="0.1.7"
 
 usage() {
   cat <<'EOF'
@@ -44,7 +45,11 @@ call when the branch endpoint settles the question, and a classic answer
 message on stderr.
 A required check tied to an app whose publisher cannot be established is
 not called wrong: the report says so and the verdict is UNREADABLE.
+When a required name has several records (re-runs, a check run and a commit
+status), the newest record of each series (type, app, workflow) counts and every
+series must pass; if the newest cannot be established the verdict is UNREADABLE.
 -R needs an explicit PR number; without -R the current branch is used.
+With --json, "required_readable" is false whenever the verdict is UNREADABLE.
 
 Exit codes: 0 clean, 1 defect on a required check, 2 usage/API error or
 required checks not readable.
@@ -100,7 +105,7 @@ trap finish EXIT
 
 # ---------------------------------------------------------------- fetching ---
 
-GQL='query($owner:String!,$name:String!,$number:Int!,$after:String){repository(owner:$owner,name:$name){pullRequest(number:$number){baseRefName headRefOid commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100,after:$after){totalCount pageInfo{hasNextPage endCursor} nodes{__typename ... on CheckRun{name conclusion status databaseId checkSuite{app{slug databaseId} workflowRun{databaseId workflow{name}}} isRequired(pullRequestNumber:$number)} ... on StatusContext{context state isRequired(pullRequestNumber:$number)}}}}}}}}}}'
+GQL='query($owner:String!,$name:String!,$number:Int!,$after:String){repository(owner:$owner,name:$name){pullRequest(number:$number){baseRefName headRefOid commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100,after:$after){totalCount pageInfo{hasNextPage endCursor} nodes{__typename ... on CheckRun{name conclusion status databaseId startedAt checkSuite{createdAt app{slug databaseId} workflowRun{databaseId workflow{name}}} isRequired(pullRequestNumber:$number)} ... on StatusContext{context state createdAt isRequired(pullRequestNumber:$number)}}}}}}}}}}'
 
 GQL_JQ='.data.repository.pullRequest as $p
 | if $p == null then "ERR\tpull request not found"
@@ -118,9 +123,9 @@ GQL_JQ='.data.repository.pullRequest as $p
                (.checkSuite.app.databaseId // "" | tostring),
                (.checkSuite.workflowRun.databaseId // "" | tostring),
                (.checkSuite.workflowRun.workflow.name // "" | gsub("\t"; " ")),
-               (.isRequired | tostring)] | join("\t")
+               (.isRequired | tostring), (.startedAt // ""), (.checkSuite.createdAt // "")] | join("\t")
             else
-              ["S", (.context | gsub("\t"; " ")), (.state // ""), (.isRequired | tostring)] | join("\t")
+              ["S", (.context | gsub("\t"; " ")), (.state // ""), (.isRequired | tostring), (.createdAt // "")] | join("\t")
             end),
          "PAGE\t\($r.contexts.pageInfo.hasNextPage)\t\($r.contexts.pageInfo.endCursor // "")"
        end)
@@ -292,6 +297,7 @@ function addreq(name, iid) {
   if (!(name in req)) { req[name] = 1; order[++nreq] = name; riid[name] = iid + 0 }
   else if (riid[name] == 0 && iid + 0 > 0) riid[name] = iid + 0
 }
+function rstate_of(j) { return (cstat[j] != "COMPLETED") ? "PENDING" : cconc[j] }
 function jesc(s) { gsub(/\\/, "\\\\", s); gsub(/"/, "\\\"", s); return s }
 function pub(j,   s) {
   s = (capp[j] != "" ? capp[j] : "an app")
@@ -306,6 +312,7 @@ $1 == "RULE" { addreq($2, $3); next }
 $1 == "C" {
   nc++; ctype[nc] = "C"; cname[nc] = $2; cconc[nc] = $3; cstat[nc] = $4; cid[nc] = $5
   capp[nc] = $6; cappid[nc] = $7; crun[nc] = $8; cwf[nc] = $9
+  ckey[nc] = ($11 != "" ? $11 : $12)
   if ($10 == "true") addreq($2, 0)
   next
 }
@@ -314,12 +321,13 @@ $1 == "S" {
   cstat[nc] = ($3 == "PENDING" || $3 == "EXPECTED") ? "PENDING" : "COMPLETED"
   if ($3 == "ERROR") cconc[nc] = "FAILURE"
   cid[nc] = ""; capp[nc] = ""; cappid[nc] = ""; crun[nc] = ""; cwf[nc] = ""
+  ckey[nc] = $5
   if ($4 == "true") addreq($2, 0)
   next
 }
 $1 == "J" { jn[$2]++; jstep[$2, jn[$2]] = $3; jconc[$2, jn[$2]] = tolower($4); next }
 END {
-  ndef = 0; npubunk = 0
+  ndef = 0; npubunk = 0; nambig = 0
   for (i = 1; i <= nreq; i++) {
     name = order[i]; iid = riid[name]
     punk = 0; n = 0
@@ -344,22 +352,86 @@ END {
         j = m[k]
         if (cappid[j] == "") { anyunk = 1; continue }
         key = cappid[j] "|" cwf[j] "|" ctype[j]
-        if (!(key in seen)) { seen[key] = 1; npub++; plist = plist (plist == "" ? "" : ", ") pub(j) }
+        if (!(key in seen)) { seen[key] = 1; npub++; pl[npub] = pub(j) }
         if (iid > 0 && cappid[j] == iid) anyok = 1
       }
+      # sorted, so the report does not depend on the order of the records
+      for (a = 2; a <= npub; a++) {
+        v = pl[a]
+        for (b = a - 1; b >= 1 && pl[b] > v; b--) pl[b + 1] = pl[b]
+        pl[b + 1] = v
+      }
+      for (a = 1; a <= npub; a++) plist = plist (a > 1 ? ", " : "") pl[a]
       punk = (iid > 0 && !anyok && anyunk)
-      if (punk) { npubunk++; pubunk[npubunk] = name }
-      if ((iid > 0 && !anyok && !anyunk) || npub > 1) {
-        cls = "REQUIRED_WRONG_SOURCE"; state = cconc[m[1]]
-        detail = "required integration_id=" (iid > 0 ? iid : "any") "; published by: " plist
-      } else {
-        anysk = 0; anyne = 0
-        for (k = 1; k <= n; k++) {
-          if (cconc[m[k]] == "SKIPPED") anysk = 1
-          if (cconc[m[k]] == "NEUTRAL") anyne = 1
+      if (punk) {
+        npubunk++; pubunk[npubunk] = name
+        # The records of a known app that is not the required one are not the
+        # required check: they never give the state of this line.
+        nk = 0
+        for (k = 1; k <= n; k++) if (cappid[m[k]] == "") mm[++nk] = m[k]
+        n = nk
+        for (k = 1; k <= n; k++) m[k] = mm[k]
+      }
+
+      # Which record is in force. GitHub counts the latest check suite of each
+      # workflow, and a check run and a commit status of the same name must both
+      # pass: https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/collaborating-on-repositories-with-code-quality-features/troubleshooting-required-status-checks
+      # So records are grouped in series (type, app, workflow); inside a series
+      # the newest one counts (REST "latest": https://docs.github.com/en/rest/checks/runs);
+      # every series must pass. When the newest cannot be established (dates
+      # missing or equal, or the same name from an app we cannot identify with
+      # different outcomes) nothing is guessed: ambiguous, the verdict is UNREADABLE.
+      ne = 0; ambig = 0
+      delete sdone
+      for (k = 1; k <= n; k++) {
+        j = m[k]
+        sk = ctype[j] "|" cappid[j] "|" cwf[j]
+        if (sk in sdone) continue
+        sdone[sk] = 1
+        best = j; differ = 0; tie = 0; nodate = (ckey[j] == "")
+        for (q = 1; q <= n; q++) {
+          o = m[q]
+          if (o == j || ctype[o] "|" cappid[o] "|" cwf[o] != sk) continue
+          if (rstate_of(o) != rstate_of(j)) differ = 1
+          if (ckey[o] == "") nodate = 1
+          if (ckey[o] > ckey[best] || (ckey[o] == ckey[best] && cid[o] + 0 > cid[best] + 0)) best = o
         }
-        f = m[1]
-        state = (cstat[f] != "COMPLETED") ? "PENDING" : cconc[f]
+        if (differ) {
+          for (q = 1; q <= n; q++) {
+            o = m[q]
+            if (o != best && ctype[o] "|" cappid[o] "|" cwf[o] == sk && ckey[o] == ckey[best]) tie = 1
+          }
+          if (nodate || tie || (ctype[best] == "C" && cappid[best] == "")) ambig = 1
+        }
+        e[++ne] = best
+      }
+      # the record shown for the check: a check run before a status, newest first
+      f = 0
+      for (k = 1; k <= ne; k++) {
+        o = e[k]
+        if (f == 0) { f = o; continue }
+        if ((ctype[o] == "C" && ctype[f] == "S") ||
+            (ctype[o] == ctype[f] && (ckey[o] > ckey[f] || (ckey[o] == ckey[f] && cid[o] + 0 > cid[f] + 0)))) f = o
+      }
+      anysk = 0; anyne = 0; anypend = 0; worst = ""
+      for (k = 1; k <= ne; k++) {
+        o = e[k]
+        if (cconc[o] == "SKIPPED") anysk = 1
+        if (cconc[o] == "NEUTRAL") anyne = 1
+        if (rstate_of(o) == "PENDING") anypend = 1
+        else if (cconc[o] != "SUCCESS" && (worst == "" || cconc[o] < worst)) worst = cconc[o]
+      }
+      state = (ambig ? "UNKNOWN" : (anypend ? "PENDING" : (worst != "" ? worst : "SUCCESS")))
+
+      if (ambig) {
+        nambig++; ambigl[nambig] = name
+      }
+      if ((iid > 0 && !anyok && !anyunk) || npub > 1) {
+        cls = "REQUIRED_WRONG_SOURCE"
+        detail = "required integration_id=" (iid > 0 ? iid : "any") "; published by: " plist
+      } else if (ambig) {
+        # reported by a note line below
+      } else {
         if (anysk) { cls = "REQUIRED_SKIPPED"; state = "SKIPPED"
           detail = "conclusion SKIPPED (counted as passing by GitHub for a required check)" }
         else if (anyne) { cls = "REQUIRED_NEUTRAL"; state = "NEUTRAL"
@@ -379,20 +451,26 @@ END {
             }
             if (useful > 0 && ok == 0) { cls = "HOLLOW_GREEN"
               detail = "SUCCESS but all " useful " useful step(s) were skipped" }
-          } else if (deep == 1 && (ctype[f] == "S" || capp[f] != "github-actions")) {
+          } else if (deep == 1 && (ctype[f] == "S" || (ctype[f] == "C" && capp[f] != "github-actions"))) {
             noact[++nnoact] = name " published by " (ctype[f] == "S" ? "a commit status" : (capp[f] == "" ? "an unknown app" : capp[f]))
           } else if (deep == 1 && ctype[f] == "C") {
             nodeep++
           }
           if (cls == "" && crun[f] != "") {
+            nb = 0
             for (j = 1; j <= nc; j++) {
               if (j != f && crun[j] == crun[f] && cname[j] != name &&
-                  (cconc[j] == "SKIPPED" || cconc[j] == "CANCELLED")) {
-                bn++
-                if (bn <= 5) bnames = bnames (bnames == "" ? "" : ", ") cname[j]
-                else if (bn == 6) bnames = bnames ", ..."
-              }
+                  (cconc[j] == "SKIPPED" || cconc[j] == "CANCELLED")) bl[++nb] = cname[j]
             }
+            # sorted, so the report does not depend on the order of the records
+            for (a = 2; a <= nb; a++) {
+              v = bl[a]
+              for (b = a - 1; b >= 1 && bl[b] > v; b--) bl[b + 1] = bl[b]
+              bl[b + 1] = v
+            }
+            bn = nb
+            for (a = 1; a <= nb && a <= 5; a++) bnames = bnames (a > 1 ? ", " : "") bl[a]
+            if (nb >= 6) bnames = bnames ", ..."
           }
         }
       }
@@ -406,13 +484,13 @@ END {
   unreadable = (meta["protection_unreadable"] == "true" || meta["rules_unreadable"] == "true")
   jobsunread = (meta["jobs_unreadable"] == "true")
   if (ndef > 0) rc = 1
-  else if (nreq == 0 || unreadable || jobsunread || npubunk > 0) rc = 2
+  else if (nreq == 0 || unreadable || jobsunread || npubunk > 0 || nambig > 0) rc = 2
   verdict = (rc == 1) ? "DEFECT" : (rc == 2 ? "UNREADABLE" : "CLEAN")
   head = meta["sha"]; total = ("total" in meta) ? meta["total"] : nc
 
   if (json == 1) {
     printf "{\"repo\":\"%s\",\"pr\":%d,\"base\":\"%s\",\"head\":\"%s\",\"checks_total\":%d,\"required_readable\":%s,\"required\":[",
-      jesc(meta["repo"]), meta["pr"], jesc(meta["base"]), jesc(head), total, (nreq > 0 && !unreadable ? "true" : "false")
+      jesc(meta["repo"]), meta["pr"], jesc(meta["base"]), jesc(head), total, (nreq > 0 && !unreadable && rc != 2 ? "true" : "false")
     for (i = 1; i <= nreq; i++) {
       name = order[i]
       if (i > 1) printf ","
@@ -443,6 +521,7 @@ END {
     if (unreadable) print "  note      required checks may be incomplete: the branch rules or protection could not be read with this token"
     if (jobsunread) print "  note      --deep: some job steps could not be read, hollow checks may be missed"
     for (i = 1; i <= npubunk; i++) printf "  note      %s must come from integration_id=%d, but its publisher could not be established (a commit status, or an app this token cannot see): not verified\n", pubunk[i], riid[pubunk[i]]
+    for (i = 1; i <= nambig; i++) printf "  note      %s has several records of the same check and none can be shown to be the one in force (dates missing or equal): not verified\n", ambigl[i]
     for (i = 1; i <= nnoact; i++) printf "  note      --deep: no step data, %s, not GitHub Actions\n", noact[i]
     if (nodeep > 0) printf "  note      --deep: no step data for %d successful required check run(s)\n", nodeep
     if (rc == 1) printf "verdict: DEFECT (%d defect(s))\n", ndef

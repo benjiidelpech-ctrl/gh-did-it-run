@@ -113,6 +113,23 @@ verdict: DEFECT (1 defect(s))
 list. The `note` lines are not in it (a required check whose publisher is not established
 has a `detail` instead).
 
+## Which record counts
+
+A required name can have several records on the head commit: re-runs, several check runs
+of the same name, or a check run and a commit status. GitHub's documentation says that
+required status checks only evaluate the latest check suite of each workflow, and that
+when a check and a commit status have the same name, both must pass
+(https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/collaborating-on-repositories-with-code-quality-features/troubleshooting-required-status-checks;
+the REST list of check runs returns "the most recent check runs" by default,
+https://docs.github.com/en/rest/checks/runs). The tool therefore groups the records of a
+name in series (type, app, workflow), keeps the newest of each series (start time of the
+check run, creation time of the status) and requires every series to pass. The result does
+not depend on the order in which GitHub returns the records. When the newest record cannot
+be established (no dates, equal dates, or the same name from an app this token cannot
+see, with different outcomes), nothing is guessed: the report says so in a `note` line and
+the verdict is `UNREADABLE`. Data files saved by earlier versions carry no dates: they are
+read the same way, and give `UNREADABLE` only when their records disagree.
+
 ## Limits
 
 - Required checks are read as they are configured today (repository rulesets, then classic

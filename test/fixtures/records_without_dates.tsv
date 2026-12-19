@@ -1,0 +1,8 @@
+META	repo	o/r
+META	pr	24
+META	base	main
+META	sha	24242424242424aaaa
+META	total	2
+RULE	gate	15368
+C	gate	SUCCESS	COMPLETED	10	github-actions	15368	501	CI	true
+C	gate	FAILURE	COMPLETED	11	github-actions	15368	502	CI	true
