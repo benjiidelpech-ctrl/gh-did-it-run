@@ -1,0 +1,6 @@
+o/r#7  base=ma?in  head=1111111  checks=1  required=1
+  source    POST graphql -> 200
+  source    GET repos/o/r/rules/branches/ma%1Bin -> 200
+  source    GET repos/o/r/branches/ma%1Bin/protection/required_status_checks -> 404
+  ok        gate  [SUCCESS]
+verdict: CLEAN

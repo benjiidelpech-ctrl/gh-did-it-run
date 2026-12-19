@@ -1,0 +1,6 @@
+o/r#7  base=rel#1/x%y?z  head=1111111  checks=1  required=1
+  source    POST graphql -> 200
+  source    GET repos/o/r/rules/branches/rel%231%2Fx%25y%3Fz -> 200
+  source    GET repos/o/r/branches/rel%231%2Fx%25y%3Fz/protection/required_status_checks -> 404
+  ok        gate  [SUCCESS]
+verdict: CLEAN

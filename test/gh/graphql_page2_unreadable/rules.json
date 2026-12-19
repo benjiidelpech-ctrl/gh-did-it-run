@@ -1,0 +1,1 @@
+[{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "gate", "integration_id": 15368}, {"context": "late", "integration_id": 15368}]}}]

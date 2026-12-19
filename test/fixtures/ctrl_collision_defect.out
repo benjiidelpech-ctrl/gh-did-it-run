@@ -1,0 +1,3 @@
+o/r#3  base=main  head=3333333  checks=1  required=1
+  DEFECT    REQUIRED_SKIPPED  lint?  - conclusion SKIPPED (counted as passing by GitHub for a required check) (this name was altered by cleaning: the defect may belong to another check)
+verdict: DEFECT (1 defect(s))

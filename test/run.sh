@@ -181,6 +181,58 @@ else
   echo "FAIL unexpected_failure_is_loud (rc=$vrc, stderr=$err)"
 fi
 
+# Without jq on the machine (the tool finds none; the double of gh keeps its own): the data
+# file and the error messages get the same cleaning, or a clear refusal (exit 2), never a
+# CLEAN verdict on a name that was not cleaned. Every ctrl_* fixture is replayed this way
+# (NAME.nojq.out / NAME.nojq.rc when the answer differs from the one given with jq), then the
+# cases of test/nojq/ (same layout as test/gh/).
+real_jq=$(type -P jq)
+nojq=$(mktemp -d "${TMPDIR:-/tmp}/did-it-run-nojq.XXXXXX")
+for t in awk tr cut head tail cmp mktemp cat grep rm mkdir cp mv sed sort env dirname basename date wc bash; do
+  ln -s "$(type -P $t)" "$nojq/$t"
+done
+ln -s "$PWD/test/fakebin/gh" "$nojq/gh"
+for f in test/fixtures/ctrl_*.tsv; do
+  b=${f%.tsv}
+  n=$((n + 1))
+  args=""
+  [ -f "$b.args" ] && args=$(cat "$b.args")
+  want_out_f="$b.out"; [ -f "$b.nojq.out" ] && want_out_f="$b.nojq.out"
+  want_rc_f="$b.rc"; [ -f "$b.nojq.rc" ] && want_rc_f="$b.nojq.rc"
+  want_rc=$(cat "$want_rc_f")
+  got_out=$(PATH="$nojq" ./gh-did-it-run --from-data "$f" $args 2>&1)
+  got_rc=$?
+  want_out=$(cat "$want_out_f")
+  if [ "$got_rc" = "$want_rc" ] && [ "$got_out" = "$want_out" ]; then
+    echo "PASS nojq/$(basename "$b")"
+  else
+    failed=$((failed + 1))
+    echo "FAIL nojq/$(basename "$b") (rc want=$want_rc got=$got_rc)"
+    diff <(printf '%s\n' "$want_out") <(printf '%s\n' "$got_out") | sed 's/^/    /' | head -20
+  fi
+  so=$(PATH="$nojq" ./gh-did-it-run --from-data "$f" $args 2>/dev/null)
+  check_hygiene "nojq/$(basename "$b")" "$got_out" "$so" "$args"
+done
+for d in test/nojq/*/; do
+  d=${d%/}
+  n=$((n + 1))
+  args=$(cat "$d/args")
+  want_rc=$(cat "$d/rc")
+  got_out=$(PATH="$nojq" FAKE_JQ="$real_jq" FAKE_GH_DIR="$PWD/$d" ./gh-did-it-run $args 2>&1)
+  got_rc=$?
+  want_out=$(cat "$d/out")
+  if [ "$got_rc" = "$want_rc" ] && [ "$got_out" = "$want_out" ]; then
+    echo "PASS nojq/$(basename "$d")"
+  else
+    failed=$((failed + 1))
+    echo "FAIL nojq/$(basename "$d") (rc want=$want_rc got=$got_rc)"
+    diff <(printf '%s\n' "$want_out") <(printf '%s\n' "$got_out") | sed 's/^/    /' | head -20
+  fi
+  so=$(PATH="$nojq" FAKE_JQ="$real_jq" FAKE_GH_DIR="$PWD/$d" ./gh-did-it-run $args 2>/dev/null)
+  check_hygiene "nojq/$(basename "$d")" "$got_out" "$so" "$args"
+done
+rm -rf "$nojq"
+
 if [ "$n" -eq 0 ]; then
   echo "BLOCKED: no fixture found" >&2
   exit 2

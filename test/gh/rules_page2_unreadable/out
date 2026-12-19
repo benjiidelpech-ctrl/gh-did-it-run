@@ -1,0 +1,8 @@
+gh did-it-run: warning: GET repos/o/r/rules/branches/main failed (502): gh: HTTP 502 (HTTP 502)
+o/r#7  base=main  head=1111111  checks=1  required=0
+  source    POST graphql -> 200
+  source    GET repos/o/r/rules/branches/main -> 502
+  source    GET repos/o/r/branches/main/protection/required_status_checks -> 404
+  note      no required check could be read (none configured, or not readable with this token)
+  note      required checks may be incomplete: the branch rules or protection could not be read with this token
+verdict: UNREADABLE

@@ -1,0 +1,6 @@
+o/r#7  base=main  head=1111111  checks=1  required=1
+  source    POST graphql -> 200
+  source    GET repos/o/r/rules/branches/main -> 200
+  source    GET repos/o/r/branches/main/protection/required_status_checks -> 404
+  DEFECT    REQUIRED_MISSING  ab  - no check or status with this name on the head commit
+verdict: DEFECT (1 defect(s))

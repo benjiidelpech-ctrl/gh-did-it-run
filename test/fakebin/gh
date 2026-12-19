@@ -9,11 +9,23 @@
 #                          jq runs on it with the --jq filter the tool sent
 #   <name>.failbody        written on stdout when <name>.fail makes the call fail (as gh does)
 #   branch_pr                number returned for the current branch (default 7)
+#   graphql_after_CURSOR.json|.fail   served instead of graphql.* when the call carries
+#                            -f after=CURSOR
+#   rules_p2.json, rules_p3.json ... or rules_pN.fail
+#                            further pages of the rulesets endpoint, served only when the call
+#                            carries --paginate (the real gh then runs the --jq on every page and
+#                            stops with an error at the first page that fails)
+#   expect_rules_path        the path (without ?per_page=...) the rulesets call must have: any
+#                            other path fails like an unknown branch would
+#   FAKE_JQ                  jq to use (the tests hide jq from the tool, not from the double)
 d="${FAKE_GH_DIR:?FAKE_GH_DIR not set}"
 ALL_ARGS=("$@")
 cmd="$1"
 shift || true
 sub="${1:-}"
+if [ "$cmd" = api ]; then # the path is the first argument that is not an option
+  for a in "$@"; do case "$a" in -*) ;; *) sub="$a"; break ;; esac; done
+fi
 
 serve() { # name
   if [ -f "$d/$1.json" ]; then
@@ -22,7 +34,7 @@ serve() { # name
       [ "$prev" = --jq ] && f="$a"
       prev="$a"
     done
-    jq -r "$f" "$d/$1.json"
+    "${FAKE_JQ:-jq}" -r "$f" "$d/$1.json"
     exit $?
   fi
   if [ -f "$d/$1.fail" ]; then
@@ -59,10 +71,36 @@ esac
 
 if [ "$cmd" = api ]; then
   case "$sub" in
-    graphql) serve graphql ;;
+    graphql)
+      for a in "${ALL_ARGS[@]}"; do
+        case "$a" in after=*) serve "graphql_after_${a#after=}" ;; esac
+      done
+      serve graphql ;;
     repos/*/rules/branches/*)
       # FAKE_GH_VANISH_TMP: simulate the tool's temp directory vanishing mid-run
       [ -z "${FAKE_GH_VANISH_TMP:-}" ] || rm -rf "$FAKE_GH_VANISH_TMP"/did-it-run.*
+      if [ -f "$d/expect_rules_path" ] && [ "${sub%%\?per_page=*}" != "$(cat "$d/expect_rules_path")" ]; then
+        echo "gh: Not Found (HTTP 404): unexpected path $sub" >&2
+        exit 1
+      fi
+      paginate=0
+      for a in "${ALL_ARGS[@]}"; do [ "$a" = --paginate ] && paginate=1; done
+      if [ "$paginate" = 1 ] && { [ -f "$d/rules_p2.json" ] || [ -f "$d/rules_p2.fail" ]; }; then
+        f="" prev=""
+        for a in "${ALL_ARGS[@]}"; do
+          [ "$prev" = --jq ] && f="$a"
+          prev="$a"
+        done
+        i=1
+        while :; do
+          name=rules; [ "$i" = 1 ] || name="rules_p$i"
+          if [ -f "$d/$name.json" ]; then "${FAKE_JQ:-jq}" -r "$f" "$d/$name.json" || exit 1
+          elif [ -f "$d/$name.fail" ]; then cat "$d/$name.fail" >&2; exit 1
+          else break; fi
+          i=$((i + 1))
+        done
+        exit 0
+      fi
       serve rules ;;
     repos/*/actions/jobs/*) serve jobs ;;
     repos/*/branches/*/protection/required_status_checks) serve protection ;;
