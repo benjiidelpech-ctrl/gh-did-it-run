@@ -1,0 +1,8 @@
+META	repo	o/r
+META	pr	36
+META	base	main
+META	sha	36363636aaaa
+META	total	2
+RULE	gate	0
+S	gate	FAILURE	true	2026-01-01T09:00:00Z
+S	gate	SUCCESS	true	2026-01-01T10:00:00Z

@@ -1,0 +1,4 @@
+o/r#32  base=main  head=3232323  checks=2  required=1
+  --        gate  [UNKNOWN]
+  note      gate has several records of the same check and none can be shown to be the one in force (dates missing or equal): not verified
+verdict: UNREADABLE

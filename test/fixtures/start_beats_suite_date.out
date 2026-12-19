@@ -1,0 +1,3 @@
+o/r#34  base=main  head=3434343  checks=2  required=1
+  DEFECT    REQUIRED_FAILED  gate  - conclusion FAILURE (the required check did not pass)
+verdict: DEFECT (1 defect(s))
