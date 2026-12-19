@@ -7,6 +7,30 @@ cd "$(dirname "$0")/.."
 
 n=0
 failed=0
+
+# Hygiene of every report: no control byte but the newline may reach the terminal
+# (control characters, C1, line/paragraph separators and bidirectional overrides),
+# and a --json report is always valid JSON, on stdout alone.
+CTRL_RE=$(printf '[\001-\010\013-\037\177]|\302[\200-\237]|\342\200[\250-\256]|\342\201[\246-\251]')
+has_ctrl() { printf '%s\n' "$1" | LC_ALL=C grep -q -E "$CTRL_RE"; }
+check_hygiene() { # NAME OUTPUT STDOUT-ONLY-OUTPUT ARGS
+  local name="$1" out="$2" so="$3" args="$4"
+  n=$((n + 1))
+  case " $args " in
+    *" --json "*)
+      if ! printf '%s\n' "$so" | jq -e . >/dev/null 2>&1; then
+        failed=$((failed + 1))
+        echo "FAIL hygiene/$name (--json output is not valid JSON)"
+        return
+      fi ;;
+  esac
+  if has_ctrl "$out"; then
+    failed=$((failed + 1))
+    echo "FAIL hygiene/$name (a control byte reaches the output)"
+    return
+  fi
+  echo "PASS hygiene/$name"
+}
 for f in test/fixtures/*.tsv; do
   b=${f%.tsv}
   n=$((n + 1))
@@ -23,6 +47,8 @@ for f in test/fixtures/*.tsv; do
     echo "FAIL $(basename "$b") (rc want=$want_rc got=$got_rc)"
     diff <(printf '%s\n' "$want_out") <(printf '%s\n' "$got_out") | sed 's/^/    /' | head -20
   fi
+  so=$(./gh-did-it-run --from-data "$f" $args 2>/dev/null)
+  check_hygiene "$(basename "$b")" "$got_out" "$so" "$args"
 done
 
 # Order independence: the verdict, the exit code and every report line must not
@@ -92,6 +118,8 @@ for d in test/gh/*/; do
     echo "FAIL gh/$(basename "$d") (rc want=$want_rc got=$got_rc)"
     diff <(printf '%s\n' "$want_out") <(printf '%s\n' "$got_out") | sed 's/^/    /' | head -20
   fi
+  so=$(PATH="$PWD/test/fakebin:$PATH" FAKE_GH_DIR="$PWD/$d" ./gh-did-it-run $args 2>/dev/null)
+  check_hygiene "gh/$(basename "$d")" "$got_out" "$so" "$args"
 done
 
 # --keep DIR keeps the raw data; replaying it with --from-data gives the same output.

@@ -139,6 +139,16 @@ read the same way, and give `UNREADABLE` only when their records disagree.
   the classic protection answered with an error other than "Branch not protected" (for example
   403 or 404) and the branch endpoint (`GET repos/{o}/{r}/branches/{base}`, readable without admin
   rights) gave no clear list of required checks, because a required check may then be missing.
+- Control characters, escape sequences, C1 controls, line and paragraph separators and
+  bidirectional overrides in a check name, context, workflow, app, base branch or error message are
+  replaced by `?` as the records are read (the same rule as gh-late-commits), including in a saved
+  data file given to `--from-data`, so a text report never writes a control byte other than the
+  newline and `--json` is always valid. A tab or newline in a name also becomes `?` (a tab
+  was a space before 0.1.8). Cleaning can make two different names identical: a required check
+  that would be `ok` only through a name altered by cleaning is reported `UNKNOWN`, with a `note`
+  line, and the verdict is `UNREADABLE` (exit 2); a defect found on such a name is still reported.
+  The pagination cursor is not cleaned (it is sent back to GitHub as is). Whether GitHub accepts
+  such names has not been verified.
 - Only the head commit of the pull request is inspected. Merge queue runs are not.
 - Required workflows defined in rulesets are not read.
 - `--deep` costs one API call per required job published by GitHub Actions. A required check

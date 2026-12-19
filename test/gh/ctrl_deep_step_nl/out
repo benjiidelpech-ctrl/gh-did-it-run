@@ -1,0 +1,7 @@
+o/r#7  base=main  head=1111111  checks=1  required=1
+  source    POST graphql -> 200
+  source    GET repos/o/r/rules/branches/main -> 200
+  source    GET repos/o/r/branches/main/protection/required_status_checks -> 404
+  source    GET repos/o/r/actions/jobs/10 -> 200
+  DEFECT    HOLLOW_GREEN  build  - SUCCESS but all 1 useful step(s) were skipped
+verdict: DEFECT (1 defect(s))

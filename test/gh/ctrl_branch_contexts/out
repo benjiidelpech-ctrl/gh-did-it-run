@@ -1,0 +1,8 @@
+o/r#7  base=main  head=1111111  checks=1  required=1
+  source    POST graphql -> 200
+  source    GET repos/o/r/rules/branches/main -> 200
+  source    GET repos/o/r/branches/main/protection/required_status_checks -> 403
+  source    GET repos/o/r/branches/main -> 200
+  --        a?b  [UNKNOWN]
+  note      a?b: its name may have been altered by cleaning (control characters became "?"), so it may match another name: not verified
+verdict: UNREADABLE

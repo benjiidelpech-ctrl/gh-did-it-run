@@ -1,0 +1,9 @@
+META	repo	o/r
+META	pr	1
+META	base	main
+META	sha	1111111aaaa
+META	total	2
+RULE	gate	15368
+C	gate	SKIPPED	COMPLETED	10	github-actions	15368	500	CI	true
+C	x[1A[2Ky	SKIPPED	COMPLETED	11	github-actions	15368	500	CI	true
+RULE	x[1A[2Ky	15368
