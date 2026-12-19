@@ -33,9 +33,9 @@ gh did-it-run https://github.com/cli/cli/pull/15377/files?diff=split#top
 
 `-R` also takes the address of the repository, as `gh` does: `-R https://github.com/cli/cli`
 (with `.git`, a trailing slash or a tail such as `/pulls`, `?...`, `#...`), `-R github.com/cli/cli`
-and the `www.github.com` forms give exactly the output of `-R cli/cli`. `www.github.com` is
+the `www.github.com` forms and the SSH form of the "Code" button (`-R git@github.com:cli/cli.git`, exactly that user and host) give exactly the output of `-R cli/cli`. `www.github.com` is
 `github.com` everywhere. Any other host, a port or credentials in the address are refused with
-exit `2`. A pull request address without `https://` is refused too, with a message asking for the
+exit `2`. An owner may contain `_` (managed accounts of an enterprise). A pull request address without `https://` is refused too, with a message asking for the
 full address.
 
 The repository comes from the address (anything after `/pull/<n>` is ignored). If `-R` is also

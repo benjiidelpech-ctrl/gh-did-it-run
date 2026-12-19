@@ -141,12 +141,19 @@ done
 # never reads another host, and never reads github.com in its place): another host, a port or
 # credentials in the address are refused. The pieces are checked: an owner, a repository name,
 # nothing else. Sets u_owner, u_name and u_tail (the path after the repository name).
-parse_repo_spec() { # $1 = text, $2 = "plain" when owner/repo is allowed without a host
-  local s="$1" host="" first lower
-  u_tail=""
+parse_repo_spec() { # $1 = text, $2 = "ssh" for -R (the git@github.com:owner/repo form is accepted)
+  local s="$1" host="" first lower ssh
+  u_tail=""; ssh=0
   s="${s%%[?#]*}"
   lower=$(printf '%s' "$s" | tr 'A-Z' 'a-z')
+  case "$s" in
+    git@github.com:*)
+      # the SSH form of the "Code" button, for -R only: exactly git@github.com:owner/repo[.git]
+      [ "${2:-}" = ssh ] || die "host git@github.com is only accepted with -R: $1"
+      s="${s#git@github.com:}"; host="github.com"; ssh=1 ;;
+  esac
   case "$lower" in
+    git@github.com:*) ;;
     http://* | https://*)
       s="${s#*://}"; host="${s%%/*}"
       case "$s" in */*) s="${s#*/}" ;; *) s="" ;; esac ;;
@@ -172,15 +179,15 @@ parse_repo_spec() { # $1 = text, $2 = "plain" when owner/repo is allowed without
 $s
 EOF
   u_name="${u_name%.git}"
-  case "$u_owner" in '' | *[!A-Za-z0-9-]*) die "repository must be owner/repo (or an https://github.com/owner/repo address), got: $1" ;; esac
+  case "$u_owner" in '' | *[!A-Za-z0-9_-]*) die "repository must be owner/repo (or an https://github.com/owner/repo address), got: $1" ;; esac
   case "$u_name" in '' | . | .. | *[!A-Za-z0-9._-]*) die "repository must be owner/repo (or an https://github.com/owner/repo address), got: $1" ;; esac
-  if [ -z "$host" ] && [ -n "$u_tail" ]; then
+  if { [ -z "$host" ] || [ "$ssh" = 1 ]; } && [ -n "$u_tail" ]; then
     die "repository must be owner/repo (or an https://github.com/owner/repo address), got: $1"
   fi
 }
 
 if [ "$repo_given" = 1 ]; then
-  parse_repo_spec "$repo"
+  parse_repo_spec "$repo" ssh
   repo="$u_owner/$u_name"
 fi
 
