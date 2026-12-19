@@ -1,8 +1,8 @@
 o/r#7  base=ma?in  head=1111111  checks=3  required=2
   source    POST graphql -> 200
-  source    GET repos/o/r/rules/branches/ma?in -> 200
-  source    GET repos/o/r/branches/ma?in/protection/required_status_checks -> 404
+  source    GET repos/o/r/rules/branches/ma%1Bin -> 200
+  source    GET repos/o/r/branches/ma%1Bin/protection/required_status_checks -> 404
   ok        gate  [SUCCESS]
   info      BEHIND_THE_GATE  gate  - 1 other job(s) in the same workflow run SKIPPED or CANCELLED: sib?[1Ay
-  DEFECT    REQUIRED_WRONG_SOURCE  pay?roll  - required integration_id=15368; published by: bad?[2Japp[999] (wf?)
+  DEFECT    REQUIRED_WRONG_SOURCE  pay?roll  - required integration_id=15368; published by: bad?[2Japp[999] (wf?) (this name was altered by cleaning: the defect may belong to another check)
 verdict: DEFECT (1 defect(s))

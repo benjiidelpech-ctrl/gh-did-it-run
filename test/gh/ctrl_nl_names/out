@@ -3,5 +3,5 @@ o/r#7  base=main  head=1111111  checks=2  required=2
   source    GET repos/o/r/rules/branches/main -> 200
   source    GET repos/o/r/branches/main/protection/required_status_checks -> 404
   ok        gate  [SUCCESS]
-  DEFECT    REQUIRED_FAILED  suite?ERR?boom  - conclusion FAILURE (the required check did not pass)
+  DEFECT    REQUIRED_FAILED  suite?ERR?boom  - conclusion FAILURE (the required check did not pass) (this name was altered by cleaning: the defect may belong to another check)
 verdict: DEFECT (1 defect(s))

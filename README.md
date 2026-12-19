@@ -139,16 +139,28 @@ read the same way, and give `UNREADABLE` only when their records disagree.
   the classic protection answered with an error other than "Branch not protected" (for example
   403 or 404) and the branch endpoint (`GET repos/{o}/{r}/branches/{base}`, readable without admin
   rights) gave no clear list of required checks, because a required check may then be missing.
-- Control characters, escape sequences, C1 controls, line and paragraph separators and
-  bidirectional overrides in a check name, context, workflow, app, base branch or error message are
-  replaced by `?` as the records are read (the same rule as gh-late-commits), including in a saved
-  data file given to `--from-data`, so a text report never writes a control byte other than the
-  newline and `--json` is always valid. A tab or newline in a name also becomes `?` (a tab
-  was a space before 0.1.8). Cleaning can make two different names identical: a required check
-  that would be `ok` only through a name altered by cleaning is reported `UNKNOWN`, with a `note`
-  line, and the verdict is `UNREADABLE` (exit 2); a defect found on such a name is still reported.
-  The pagination cursor is not cleaned (it is sent back to GitHub as is). Whether GitHub accepts
-  such names has not been verified.
+- Control characters (the NUL byte included), escape sequences, C1 controls, line and paragraph
+  separators and bidirectional overrides in a check name, context, workflow, app, base branch or
+  error message are replaced by `?` as the records are read (the same rule as gh-late-commits),
+  and so are those of a saved data file given to `--from-data`. A text report therefore writes no
+  control byte other than the newline, and `--json` is valid JSON, for the data this tool read
+  or replays; the test suite checks both on every hostile case it holds. A tab or newline in a
+  name also becomes `?` (a tab was a space before 0.1.8). Cleaning can make two different names
+  identical: a required check that would be `ok` only through a name altered by cleaning is
+  reported `UNKNOWN`, with a `note` line, and the verdict is `UNREADABLE` (exit 2). A defect found
+  on such a name is still reported, with a mention on its line that the name was altered, since
+  it may belong to another check. The pagination cursor is not cleaned (it is sent back to GitHub
+  as is). Whether GitHub accepts such names has not been verified.
+- `jq` is not required. Without it (`--from-data` on a machine with no `jq`, and the error
+  messages of `gh`) the same cleaning is done byte by byte: bytes that are not valid UTF-8 cannot
+  be told apart from a control sequence, so every non-ASCII byte of such a text becomes `?`
+  (a valid accent is kept). With `jq` an invalid byte becomes U+FFFD instead. In both cases a name
+  that cleaning altered is never reported `ok`. If the data file cannot be read or cleaned, the
+  exit code is `2`, never `CLEAN`.
+- The base branch is put into the URL from the name GitHub gave, percent-encoded before any
+  cleaning (a name with `/`, `#`, `?` or `%` reads the rules of its own branch). The rules of
+  the branch (`GET repos/{o}/{r}/rules/branches/{base}`) are read page by page; a page that cannot
+  be read makes the rules unreadable, never the first page alone.
 - Only the head commit of the pull request is inspected. Merge queue runs are not.
 - Required workflows defined in rulesets are not read.
 - `--deep` costs one API call per required job published by GitHub Actions. A required check

@@ -18,7 +18,7 @@ set -Eeuo pipefail
 # with a silent exit 1 (1 means "defect on a required check").
 trap 'st=$?; echo "gh did-it-run: unexpected failure (exit $st) at line $LINENO: $BASH_COMMAND" >&2; exit 2' ERR
 
-VERSION="0.1.8"
+VERSION="0.1.9"
 
 usage() {
   cat <<'EOF'
@@ -61,21 +61,38 @@ EOF
 # sequences and bidirectional overrides become "?" (same rule as gh-late-commits). The
 # newline is one too: it would cut a record in two. SANL is the same rule for a whole data
 # file, where the tab (field separator) and the newline (record separator) are kept.
-SAN='def san: if type=="string" then gsub("[\u0001-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]"; "?") else . end;'
-SANL='def san: if type=="string" then gsub("[\u0001-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]"; "?") else . end;'
-clean_str() { # one string on one line
-  if command -v jq >/dev/null 2>&1; then printf '%s' "$1" | jq -Rrs "$SAN"' san'; else printf '%s' "$1" | LC_ALL=C tr '\001-\037\177' '?'; fi
+SAN='def san: if type=="string" then gsub("[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]"; "?") else . end;'
+SANL='def san: if type=="string" then gsub("[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]"; "?") else . end;'
+# Without jq the same rule is applied byte by byte (LC_ALL=C): the C0 controls and DEL with tr,
+# the C1 controls, U+2028/2029 and the bidirectional overrides as UTF-8 sequences with sed.
+# Bytes that are not valid UTF-8 cannot be told apart from those sequences: every byte
+# above 0x7f is then replaced (a name with an accent loses it, never a control reaches the
+# output). jq (and gojq in gh) replace an invalid byte by U+FFFD instead.
+U8=$(printf '[\001-\177]|[\302-\337][\200-\277]|\340[\240-\277][\200-\277]|[\341-\354\356\357][\200-\277][\200-\277]|\355[\200-\237][\200-\277]|\360[\220-\277][\200-\277][\200-\277]|[\361-\363][\200-\277][\200-\277][\200-\277]|\364[\200-\217][\200-\277][\200-\277]')
+C1SED=$(printf 's/\302[\200-\237]/?/g;s/\342\200[\250-\256]/?/g;s/\342\201[\246-\251]/?/g')
+# stdin -> stdout; $1 = the tr set of the C0 controls to replace
+nojq_clean() {
+  local f
+  f=$(mktemp "${TMPDIR:-/tmp}/did-it-run-c.XXXXXX") || exit 2
+  LC_ALL=C tr "$1" '?' >"$f"
+  if LC_ALL=C grep -q -v -E "^($U8)*\$" "$f"; then LC_ALL=C tr '\200-\377' '?' <"$f"; else LC_ALL=C sed -E "$C1SED" <"$f"; fi
+  rm -f "$f"
 }
-# A saved data file ($1) is cleaned with the same rule into $2. When anything changed,
-# a "META sanitized true" record tells the classification that two different names may
-# have become identical.
+clean_str() { # one string on one line
+  if command -v jq >/dev/null 2>&1; then printf '%s' "$1" | jq -Rrs "$SAN"' san'; else printf '%s' "$1" | nojq_clean '\001-\037\177'; fi
+}
+# A saved data file ($1) is cleaned with the same rule into $2 (the NUL byte first: the shell
+# would drop it without a trace). When anything changed, a "META sanitized true" record tells
+# the classification that two different names may have become identical.
 clean_data() {
+  LC_ALL=C tr '\000' '?' <"$1" >"$2.0"
   if command -v jq >/dev/null 2>&1; then
-    jq -Rrsj "$SANL"' san as $c | (if $c != . then "META\tsanitized\ttrue\n" else "" end) + $c' "$1" >"$2"
+    jq -Rrsj "$SANL"' san' "$2.0" >"$2.1" || die "cannot read the data file $1"
   else
-    LC_ALL=C tr '\001-\010\013-\037\177' '?' <"$1" >"$2.t"
-    if cmp -s "$1" "$2.t"; then mv "$2.t" "$2"; else { printf 'META\tsanitized\ttrue\n'; cat "$2.t"; } >"$2"; fi
+    nojq_clean '\001-\010\013-\037\177' <"$2.0" >"$2.1"
   fi
+  if cmp -s "$1" "$2.1"; then mv "$2.1" "$2"; else { printf 'META\tsanitized\ttrue\n'; cat "$2.1"; } >"$2"; fi
+  rm -f "$2.0" "$2.1"
 }
 
 die() {
@@ -135,6 +152,7 @@ def rec: (if chg then "META\tsanitized\ttrue" else empty end), (map(san) | join(
 | if $p == null then "ERR\tpull request not found"
   else
     ("META\tbase\t\($p.baseRefName | san)"),
+    ("META\tbase_uri\t\($p.baseRefName // "" | @uri)"),
     ("META\tsha\t\($p.headRefOid | san)"),
     ($p.commits.nodes[0].commit.statusCheckRollup as $r
      | if $r == null then "ROLLUP\tnone"
@@ -231,13 +249,20 @@ EOF
   printf 'SRC\tPOST graphql\t200\n' >>"$out"
   base=$(awk -F'\t' '$1=="META" && $2=="base" {print $3}' "$out" | tail -1)
   [ -n "$base" ] || die "base branch not found for $repo#$pr"
-  local ebase="${base//\//%2F}"
+  # The branch name goes into the URL as GitHub wrote it (percent-encoded by jq before any
+  # cleaning: "#", "?" and "%" would otherwise name another branch). Without that record
+  # (a filtered answer) the cleaned name is encoded here.
+  local ebase
+  ebase=$(awk -F'\t' '$1=="META" && $2=="base_uri" {print $3}' "$out" | tail -1)
+  [ -n "$ebase" ] || ebase=$(printf '%s' "$base" | LC_ALL=C sed -e 's/%/%25/g' -e 's/#/%23/g' -e 's/?/%3F/g' -e 's,/,%2F,g')
 
   # Rulesets (current mechanism), then classic branch protection. A failure is
   # recorded as unreadable, except "Branch not protected" (no classic rule exists).
   local rc_call
   rc_call=0
-  gh api "repos/$repo/rules/branches/$ebase" \
+  # --paginate: the endpoint returns 30 rules a page; a page that cannot be read makes gh fail,
+  # so the rules stay unreadable and are never taken for the first page alone.
+  gh api --paginate "repos/$repo/rules/branches/$ebase?per_page=100" \
     --jq "$SAN"'def chg: type == "string" and . != san;
       .[] | select(.type == "required_status_checks") | .parameters.required_status_checks[]
       | (if (.context | chg) then "META\tsanitized\ttrue" else empty end),
@@ -505,8 +530,11 @@ END {
     if (punk && cls == "") detail = "publisher not established: required integration_id=" iid
     # A name altered by the cleaning of control characters ("?") may be shared by two
     # different names: such a match is never "ok" (a defect found on it stays a defect).
-    if (cls == "" && !punk && state == "SUCCESS" && meta["sanitized"] == "true" && index(name, "?") > 0) {
+    altered = (meta["sanitized"] == "true" && (index(name, "?") > 0 || index(name, "\357\277\275") > 0))
+    if (cls == "" && !punk && state == "SUCCESS" && altered) {
       nsan++; sanl[nsan] = name; state = "UNKNOWN"
+    } else if (cls != "" && altered) {
+      detail = detail " (this name was altered by cleaning: the defect may belong to another check)"
     }
     rcls[i] = cls; rdetail[i] = detail; rstate[i] = state; rbn[i] = bn; rbnames[i] = bnames
     if (cls != "") ndef++

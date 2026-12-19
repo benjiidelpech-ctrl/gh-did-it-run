@@ -1,5 +1,5 @@
 o/r#2  base=main  head=2222222  checks=2  required=2
   ok        gate  [SUCCESS]
   info      BEHIND_THE_GATE  gate  - 1 other job(s) in the same workflow run SKIPPED or CANCELLED: pay?roll??x
-  DEFECT    REQUIRED_SKIPPED  pay?roll??x  - conclusion SKIPPED (counted as passing by GitHub for a required check)
+  DEFECT    REQUIRED_SKIPPED  pay?roll??x  - conclusion SKIPPED (counted as passing by GitHub for a required check) (this name was altered by cleaning: the defect may belong to another check)
 verdict: DEFECT (1 defect(s))
