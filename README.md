@@ -30,13 +30,17 @@ classic branch protection cannot be read either directly or through the branch e
 (a refused call, or a body that carries no list of required checks), the verdict is
 `UNREADABLE` (exit 2, and
 `required_readable` is `false` in `--json`), never `CLEAN`. A defect found on a
-required check that was read still gives exit 1. Every failed API call, whatever its status (a 4xx, a 5xx, or a network error with no
+required check that was read still gives exit 1. Every failed REST call, whatever its status (a 4xx, a 5xx, or a network error with no
 status), is cited in the `source` lines (status `error` when none) and never turns into
-exit 1. It is also reported on stderr as `gh did-it-run: warning: ...`, with one
-exception: the answer of the classic protection endpoint is not reported when the branch
+exit 1. It is also reported on stderr as `gh did-it-run: warning: ...`, with these
+exceptions: the answer of the classic protection endpoint is not reported when the branch
 endpoint then settles the question (that 404 or 403 is the normal answer for a branch with
-no classic protection, or for a token without admin rights). If the branch endpoint cannot
+no classic protection, or for a token without admin rights), and a classic answer
+"Branch not protected" is never reported (the branch endpoint is then not called, and the
+call still appears in the `source` lines). If the branch endpoint cannot
 settle it either, the classic answer is reported too, and the verdict is `UNREADABLE`.
+If the GraphQL call fails, no report is printed: the exit code is `2` and the message
+`gh did-it-run: GraphQL request failed: ...` goes to stderr.
 An unexpected internal failure also ends with exit 2 and the failing command on stderr.
 
 ## Evidence
@@ -61,8 +65,12 @@ Reported on required checks only:
 - `REQUIRED_PENDING`: the check is queued or still running.
 - `REQUIRED_SKIPPED`: conclusion `SKIPPED`, which GitHub treats as a pass.
 - `REQUIRED_NEUTRAL`: conclusion `NEUTRAL`.
-- `REQUIRED_WRONG_SOURCE`: the required `integration_id` differs from the app that
-  published the check, or several apps/workflows publish the same name.
+- `REQUIRED_WRONG_SOURCE`: the publisher is known and the required `integration_id`
+  differs from it, or several known apps/workflows publish the same name. When the
+  required check is tied to an `integration_id` and nobody can tell who published it (a
+  commit status, or a check run of an app this token cannot see), nothing is concluded:
+  the report has a `note` line, the verdict is `UNREADABLE` (exit 2), and the app id is
+  never guessed from a bot name.
 - `HOLLOW_GREEN` (with `--deep`): the job succeeded but every step other than
   "Set up job" and "Complete job" was skipped.
 
@@ -101,7 +109,9 @@ o/r#2  base=main  head=2222222  checks=2  required=2
 verdict: DEFECT (1 defect(s))
 ```
 
-`--json` prints one JSON object with the same information.
+`--json` prints one JSON object with the verdict, the required checks and the `source`
+list. The `note` lines are not in it (a required check whose publisher is not established
+has a `detail` instead).
 
 ## Limits
 
@@ -116,8 +126,8 @@ verdict: DEFECT (1 defect(s))
 - Required workflows defined in rulesets are not read.
 - `--deep` costs one API call per required job published by GitHub Actions. A required check
   published by another app (a CLA bot, an external CI) has no step data: the report says so
-  in a `note` line (`no step data, <check> published by <app>, not GitHub Actions`), and the
-  verdict is the same as without `--deep`. If the steps of a GitHub Actions job cannot be
+  in a `note` line (`no step data, <check> published by <app>, not GitHub Actions`; a
+  commit status says `a commit status`), and the verdict is the same as without `--deep`. If the steps of a GitHub Actions job cannot be
   read, the verdict is `UNREADABLE`.
   `HOLLOW_GREEN` is a heuristic: some jobs legitimately do all their work in one step.
 - Skipped jobs behind a gate are often intended (path filters, conditions). `BEHIND_THE_GATE`

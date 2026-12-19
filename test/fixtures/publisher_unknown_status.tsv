@@ -1,0 +1,7 @@
+META	repo	o/r
+META	pr	11
+META	base	main
+META	sha	11111111111111aaaa
+META	total	1
+RULE	EasyCLA	17893
+S	EasyCLA	SUCCESS	true

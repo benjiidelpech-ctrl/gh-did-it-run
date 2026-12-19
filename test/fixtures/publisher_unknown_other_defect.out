@@ -1,0 +1,5 @@
+o/r#15  base=main  head=1515151  checks=2  required=2
+  ok        EasyCLA  [SUCCESS]
+  DEFECT    REQUIRED_FAILED  build  - conclusion FAILURE (the required check did not pass)
+  note      EasyCLA must come from integration_id=17893, but its publisher could not be established (a commit status, or an app this token cannot see): not verified
+verdict: DEFECT (1 defect(s))

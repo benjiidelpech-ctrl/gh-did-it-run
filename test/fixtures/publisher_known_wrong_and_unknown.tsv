@@ -1,0 +1,8 @@
+META	repo	o/r
+META	pr	14
+META	base	main
+META	sha	14141414141414aaaa
+META	total	2
+RULE	gate	15368
+C	gate	SUCCESS	COMPLETED	10	other-app	999	500	Other	true
+S	gate	SUCCESS	true

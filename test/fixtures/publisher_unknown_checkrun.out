@@ -1,0 +1,4 @@
+o/r#12  base=main  head=1212121  checks=1  required=1
+  ok        ci  [SUCCESS]
+  note      ci must come from integration_id=419860, but its publisher could not be established (a commit status, or an app this token cannot see): not verified
+verdict: UNREADABLE

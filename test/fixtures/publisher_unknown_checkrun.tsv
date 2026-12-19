@@ -1,0 +1,7 @@
+META	repo	o/r
+META	pr	12
+META	base	main
+META	sha	12121212121212aaaa
+META	total	1
+RULE	ci	419860
+C	ci	SUCCESS	COMPLETED	10					true
